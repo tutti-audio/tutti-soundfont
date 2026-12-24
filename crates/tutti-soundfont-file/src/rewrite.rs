@@ -1,5 +1,6 @@
 //! The header data a written file states otherwise than the bank has it, so that it complies:
-//! loops no zone plays, repeated names and repeated preset numbers. No audio is changed.
+//! loops no zone plays, links of pairs nothing plays as pairs, repeated names and repeated preset
+//! numbers. No audio is changed.
 
 use crate::convert::Change;
 use crate::owned::Bank;
@@ -20,6 +21,8 @@ const LAST_PROGRAM: u16 = 127;
 pub(crate) struct Rewrites {
     /// The samples whose loops are stated 8 points in from each end, in order.
     pub(crate) loops: Vec<usize>,
+    /// The samples written mono.
+    pub(crate) mono: BTreeSet<usize>,
     pub(crate) sample_names: BTreeMap<usize, Name>,
     pub(crate) instrument_names: BTreeMap<usize, Name>,
     pub(crate) preset_names: BTreeMap<usize, Name>,
@@ -32,6 +35,8 @@ impl Rewrites {
     pub(crate) fn changes(&self) -> Vec<Change> {
         let loops = self.loops.iter();
         let loops = loops.map(|&sample| Change::LoopRewritten { sample });
+        let mono = self.mono.iter();
+        let mono = mono.map(|&sample| Change::Unlinked { sample });
         let samples = self.sample_names.keys();
         let samples = samples.map(|&sample| Change::NameRewritten { sample });
         let instruments = self.instrument_names.keys();
@@ -46,6 +51,7 @@ impl Rewrites {
             number,
         });
         loops
+            .chain(mono)
             .chain(samples)
             .chain(instruments)
             .chain(presets)
@@ -121,11 +127,13 @@ fn renumbered(presets: impl Iterator<Item = (usize, (u16, u16))>) -> BTreeMap<us
 }
 
 impl Bank {
-    /// The names and preset numbers to rewrite, so that presets, instruments and samples each
-    /// have names of their own and presets a bank and number of their own (§7.2, §7.6, §7.10).
-    pub(crate) fn unique_headers(&self, loops: Vec<usize>) -> Rewrites {
+    /// What to rewrite, given the loops and the pairs: with them, the names and preset numbers,
+    /// so that presets, instruments and samples each have names of their own and presets a bank
+    /// and number of their own (§7.2, §7.6, §7.10).
+    pub(crate) fn rewrites(&self, loops: Vec<usize>, mono: BTreeSet<usize>) -> Rewrites {
         Rewrites {
             loops,
+            mono,
             sample_names: unique(self.samples().map(|(at, s)| (at.get(), s.name))),
             instrument_names: unique(self.instruments().map(|(at, i)| (at.get(), i.name))),
             preset_names: unique(self.presets().map(|(at, p)| (at.get(), p.name))),

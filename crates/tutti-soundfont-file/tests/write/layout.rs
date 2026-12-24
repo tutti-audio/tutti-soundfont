@@ -6,8 +6,8 @@ use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_soundfont_file::{
     Bank, BankInfo, Change, Content, EncodeError, ExclusiveClass, InfoText, InstrumentGlobal,
-    InstrumentZone, KeyRange, Pcm, PcmSpan, RomSpan, SampleGenerators, SampleIndex, SampleMode,
-    ValueGenerator, VelocityRange, Version,
+    InstrumentZone, KeyRange, Pcm, PcmSpan, RomSpan, SampleChannel, SampleGenerators, SampleIndex,
+    SampleMode, ValueGenerator, VelocityRange, Version,
 };
 use tutti_soundfont_file_testing as testing;
 
@@ -306,6 +306,18 @@ fn a_bank_needs_a_preset_and_an_instrument() {
     assert_eq!(bank.to_vec(), Err(EncodeError::NoPreset));
 }
 
+/// The type and the link each sample header of a written file states.
+fn written_links(file: &[u8]) -> Vec<(u16, u16)> {
+    let records = find(file, b"pdta", b"shdr").expect("written");
+    records[..records.len() - 46]
+        .chunks(46)
+        .map(|record| {
+            let word = |at: usize| u16::from_le_bytes([record[at], record[at + 1]]);
+            (word(44), word(42))
+        })
+        .collect()
+}
+
 /// Spec: sf2/7.10#12
 #[test]
 fn a_stereo_pair_is_in_one_instrument() {
@@ -313,23 +325,46 @@ fn a_stereo_pair_is_in_one_instrument() {
     let [left, right] = bank
         .push_pair(named(sample(48), "left"), named(sample(48), "right"))
         .expect("a pair");
+    let linked = [(1, 0), (4, 2), (2, 1)];
     // A pair no instrument uses is no fault.
-    assert!(bank.to_vec().is_ok());
-    bank.set_instrument(at, instrument(vec![zone(mono), zone(right)]))
+    let (file, changes) = bank.to_vec().expect("written");
+    assert_eq!(
+        (written_links(&file), changes),
+        (linked.to_vec(), Vec::new())
+    );
+
+    // One side in an instrument, and the pair together in none: both are written mono.
+    let unlinked = [left, right].map(|side| Change::Unlinked { sample: side.get() });
+    bank.set_instrument(at, instrument(vec![zone(mono), zone(right), zone(right)]))
         .expect("in place");
-    let split = Err(EncodeError::SplitPair {
-        instrument: at,
-        sample: right,
-    });
-    assert_eq!(bank.to_vec(), split);
-    // The other side in another instrument does not mend it.
-    let mut other = instrument(vec![zone(left), zone(right)]);
+    let (file, changes) = bank.to_vec().expect("written");
+    assert_eq!(written_links(&file), [(1, 0); 3]);
+    assert_eq!(changes, unlinked);
+    assert_eq!(bank.channel(right), Some(SampleChannel::Right(left)));
+    // The other side alone in another instrument changes nothing of that.
+    let mut other = instrument(vec![zone(left)]);
     other.name = name("other");
-    bank.push_instrument(other).expect("an instrument");
-    assert_eq!(bank.to_vec(), split);
+    let other_at = bank.push_instrument(other).expect("an instrument");
+    assert_eq!(bank.to_vec().expect("written").1, unlinked);
+
+    // Both sides in one instrument: unlinking would change it.
+    let mut both = instrument(vec![zone(left), zone(right)]);
+    both.name = name("other");
+    bank.set_instrument(other_at, both).expect("in place");
+    assert_eq!(
+        bank.to_vec(),
+        Err(EncodeError::SplitPair {
+            instrument: at,
+            sample: right,
+        })
+    );
     bank.set_instrument(at, instrument(vec![zone(right), zone(left)]))
         .expect("in place");
-    assert!(bank.to_vec().is_ok());
+    let (file, changes) = bank.to_vec().expect("written");
+    assert_eq!(
+        (written_links(&file), changes),
+        (linked.to_vec(), Vec::new())
+    );
 }
 
 #[test]

@@ -97,7 +97,8 @@ pub enum Change {
         fault: SampleFault,
     },
     /// A sample is mono: its link names a sample that is left out, or one that does not link
-    /// back.
+    /// back. Or, written and not read, it is one of a pair that instruments have the sides of
+    /// only apart.
     Unlinked {
         /// The sample's position.
         sample: usize,
@@ -574,8 +575,9 @@ impl Bank {
     /// sample that is gone, and the points around a loop that a zone plays.
     ///
     /// An instrument that has one side of a stereo pair without the other is carried over as it
-    /// is: [`to_vec`](Self::to_vec) refuses it until the instrument has both or the pair is
-    /// [unlinked](Self::unlink). So is a pair an instrument can sound twice, which is put right
+    /// is: [`to_vec`](Self::to_vec) writes the pair as two mono samples, and refuses it only
+    /// where another instrument has both sides, until that is put right with
+    /// [`unlink`](Self::unlink) or [`set_instrument`](Self::set_instrument). So is a pair an instrument can sound twice, which is put right
     /// with [`set_instrument`](Self::set_instrument). Names two things share and presets with one
     /// bank and number are kept as read too, and written apart.
     #[must_use]

@@ -19,6 +19,7 @@ use crate::rewrite::Rewrites;
 use crate::sample::{PcmSpan, SampleChannel};
 use crate::stream::Stream;
 use crate::zone::{InstrumentIndex, SampleIndex};
+use alloc::collections::BTreeSet;
 use alloc::vec::Vec;
 
 /// The version a written file states: 2.04, the one that has `sm24` (§5.1, §6.2).
@@ -73,7 +74,8 @@ pub enum EncodeError {
     /// A file has at least one instrument (§7.6).
     #[error("the bank has no instrument")]
     NoInstrument,
-    /// An instrument has one side of a stereo pair and not the other (§7.10).
+    /// An instrument has one side of a stereo pair and not the other (§7.10), and another has
+    /// both, so unlinking the pair would change what that one sounds.
     #[error("instrument {} has one side of the pair of sample {}", instrument.get(), sample.get())]
     SplitPair {
         /// The instrument.
@@ -392,14 +394,18 @@ fn sample_headers(slots: &[Option<Slot>], rewrites: &Rewrites) -> (Vec<u8>, u64,
                 (span, 0x8000)
             }
         };
-        let kind: u16 = match slot.channel {
+        let channel = match rewrites.mono.contains(&place) {
+            true => SampleChannel::Mono,
+            false => slot.channel,
+        };
+        let kind: u16 = match channel {
             SampleChannel::Mono => 1,
             SampleChannel::Right(_) => 2,
             SampleChannel::Left(_) => 4,
             SampleChannel::Linked(_) => 8,
         };
         // The link of a mono sample is zero (§7.10).
-        let link = linked_to(slot.channel)
+        let link = linked_to(channel)
             .and_then(|to| number.get(to.get()))
             .map_or(0, |&to| to as u16);
         let key = sample.original_key.map_or(255, |key| key.get());
@@ -577,40 +583,53 @@ impl Plan<'_> {
 }
 
 impl Bank {
-    /// Refuses an instrument that has one side of a stereo pair without the other (§7.10).
-    fn check_pairs(&self) -> Result<(), EncodeError> {
+    /// The places of the samples to write mono: both sides of each stereo pair that some
+    /// instrument has one side of (§7.10) and none has both of. Nothing plays such a pair as
+    /// one, so its link changes no sound. A pair that one instrument has both sides of and
+    /// another only one is refused.
+    fn split_pairs(&self) -> Result<BTreeSet<usize>, EncodeError> {
+        let mut together = BTreeSet::new();
+        let mut split = Vec::new();
         for (at, instrument) in self.instruments() {
             let mut used: Vec<_> = instrument.zones.iter().map(|z| z.sample).collect();
             used.sort_unstable();
             for zone in &instrument.zones {
                 if let Some(SampleChannel::Left(other) | SampleChannel::Right(other)) =
                     self.channel(zone.sample)
-                    && used.binary_search(&other).is_err()
                 {
-                    return Err(EncodeError::SplitPair {
-                        instrument: at,
-                        sample: zone.sample,
-                    });
+                    if used.binary_search(&other).is_ok() {
+                        together.insert(zone.sample);
+                    } else {
+                        split.push((at, zone.sample, other));
+                    }
                 }
             }
         }
-        Ok(())
+        let mut mono = BTreeSet::new();
+        for (instrument, sample, other) in split {
+            if together.contains(&sample) || together.contains(&other) {
+                return Err(EncodeError::SplitPair { instrument, sample });
+            }
+            mono.extend([sample.get(), other.get()]);
+        }
+        Ok(mono)
     }
 
     /// Refuses an instrument in which one note could sound a stereo pair twice (§7.10): two
     /// zones of one side of it with a key and a velocity in common. A zone's ranges are its
     /// own, or its global zone's, or everything.
-    fn check_pairs_once(&self) -> Result<(), EncodeError> {
+    fn check_pairs_once(&self, mono: &BTreeSet<usize>) -> Result<(), EncodeError> {
         for (at, instrument) in self.instruments() {
             let global = instrument.global.as_ref();
             let mut sides: Vec<_> = instrument
                 .zones
                 .iter()
                 .filter(|zone| {
-                    matches!(
-                        self.channel(zone.sample),
-                        Some(SampleChannel::Left(_) | SampleChannel::Right(_))
-                    )
+                    !mono.contains(&zone.sample.get())
+                        && matches!(
+                            self.channel(zone.sample),
+                            Some(SampleChannel::Left(_) | SampleChannel::Right(_))
+                        )
                 })
                 .collect();
             sides.sort_by_key(|zone| zone.sample);
@@ -774,10 +793,10 @@ impl Bank {
         if self.instruments().next().is_none() {
             return Err(EncodeError::NoInstrument);
         }
-        self.check_pairs()?;
-        self.check_pairs_once()?;
+        let mono = self.split_pairs()?;
+        self.check_pairs_once(&mono)?;
         let loops = self.check_minimums()?;
-        let rewrites = self.unique_headers(loops);
+        let rewrites = self.rewrites(loops, mono);
         let Hydra {
             pdta,
             points,
@@ -824,6 +843,9 @@ impl Bank {
     /// `sampleModes` says so, and plays the header's loop moved by its loop offsets.
     /// What is refused for a sample's lengths, [`repair`](Self::repair) can add points to.
     ///
+    /// A stereo pair that some instrument has one side of and none has both of is written as two
+    /// mono samples, listed as [`Change::Unlinked`]: nothing plays it as a pair.
+    ///
     /// Presets, instruments and samples each have names of their own in the file: the later of two
     /// with one name is cut to fit and ends in `~2`, or the next number that is free. Of presets
     /// with one bank and number the first keeps them, as the active one (§7.2), and a later one
@@ -835,7 +857,7 @@ impl Bank {
     ///
     /// An [`EncodeError`] for a bank with a sample under 48 points, or a zone that loops a sample
     /// whose header loop or whose offset loop breaks the minimum lengths; or one that has no preset or instrument, splits a stereo pair
-    /// between instruments or can sound one twice at once, or is too large for the file's counts and sizes.
+    /// so that one instrument has both sides and another one, can sound a pair twice at once, or is too large for the file's counts and sizes.
     pub fn to_vec(&self) -> Result<(Vec<u8>, Vec<Change>), EncodeError> {
         let plan = self.plan()?;
         let length = usize::try_from(plan.file_size()).map_err(|_| EncodeError::TooLarge)?;
