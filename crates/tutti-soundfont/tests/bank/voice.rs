@@ -11,7 +11,7 @@ use tutti_soundfont::{Bank, Glide, Mix, Outputs, RegionId, Strike, Voice, VoiceS
 use tutti_soundfont_file_testing::{Generator, Sample, amount, zone};
 use tutti_ump::controller_state::ControllerState;
 use tutti_ump::midi2::ControlValue;
-use tutti_units::{Amplitude, Bipolar, Cents, Normalized, SampleRate, Seconds};
+use tutti_units::{Amplitude, Bipolar, Cents, Db, Normalized, SampleRate, Seconds};
 
 use crate::modulators::{channel, send, u7};
 use crate::{file, load, note, sounding};
@@ -499,6 +499,93 @@ fn the_modulation_envelope_moves_the_cutoff() {
     assert_ne!(open(8100, 1200), open(8100, 0));
 }
 
+/// The peak of the sine of [`tone`] with `generators`, at `frequency` and with `mix`.
+fn loudness(generators: Vec<Generator>, frequency: f64, mix: Mix) -> f64 {
+    let bank = tone(generators);
+    let mut voice = started(&bank, 60, &channel());
+    let pitch = cents_to(frequency);
+    let [dry, ..] = render_with(&mut voice, &bank, &channel(), 96_000, pitch, mix);
+    peak(&dry)
+}
+
+#[test]
+fn what_a_device_adds_to_the_cutoff_moves_it_and_stays_in_the_generators_range() {
+    let added = |cents| Mix {
+        cutoff: Cents::new(cents),
+        ..Mix::default()
+    };
+    // 13500 cents, no filter, less 5400 is 8100 cents, 880 Hz, where Butterworth is 3 dB down.
+    let gain = loudness(vec![], 880.0, added(-5400.0)) / loudness(vec![], 880.0, Mix::default());
+    near(gain, 0.5_f64.sqrt(), 0.01);
+    // Past the top of the range is the top of it, before the envelope moves the cutoff down to
+    // 8100 cents again.
+    let envelope = vec![
+        amount(DELAY_MOD, -32_768),
+        amount(ATTACK_MOD, -32_768),
+        amount(HOLD_MOD, -32_768),
+        amount(MOD_ENV_TO_CUTOFF, -5400),
+    ];
+    let gain = loudness(envelope, 880.0, added(9450.0)) / loudness(vec![], 880.0, Mix::default());
+    near(gain, 0.5_f64.sqrt(), 0.01);
+}
+
+#[test]
+fn what_a_device_adds_to_an_lfos_reach_moves_with_the_lfo() {
+    // 0.25 Hz: at its peak after a second.
+    let bank = tone(vec![amount(FREQ_VIB_LFO, -6037)]);
+    let mut voice = started(&bank, 60, &channel());
+    let mix = Mix {
+        vibrato: Cents::new(600.0),
+        ..Mix::default()
+    };
+    let [dry, ..] = render_with(&mut voice, &bank, &channel(), 50_000, 0.0, mix);
+    near(
+        100.0 / period(&dry[47_000..49_000]),
+        2.0_f64.powf(0.5),
+        5e-3,
+    );
+
+    let swept = |cents| {
+        let generators = vec![amount(CUTOFF, 6000), amount(FREQ_MOD_LFO, -6037)];
+        let mix = Mix {
+            filter_sweep: Cents::new(cents),
+            ..Mix::default()
+        };
+        loudness(generators, 480.0, mix)
+    };
+    assert!(swept(3600.0) > 2.0 * swept(0.0));
+
+    // 10 dB is the 100 cB of the triangle's test below.
+    let bank = constant(vec![
+        amount(DELAY_MOD_LFO, -3600),
+        amount(FREQ_MOD_LFO, -851),
+    ]);
+    let mut voice = started(&bank, 60, &channel());
+    let mix = Mix {
+        tremolo: Db::new(10.0),
+        ..Mix::default()
+    };
+    let [dry, ..] = render_with(&mut voice, &bank, &channel(), 48_000, 0.0, mix);
+    let delay = frames_of(-3600.0);
+    let rate = 440.0 * 2.0_f64.powf((-851.0 - 6900.0) / 1200.0);
+    for period in [10, 90, 93, 150, 300] {
+        let looked = f64::from(period * 64);
+        let phase = ((looked - delay).max(0.0) * rate / RATE).fract();
+        let triangle = if phase < 0.25 {
+            4.0 * phase
+        } else if phase < 0.75 {
+            2.0 - 4.0 * phase
+        } else {
+            4.0 * phase - 4.0
+        };
+        near(
+            dry[period as usize * 64 + 63],
+            0.25 * db(10.0 * triangle),
+            1e-6,
+        );
+    }
+}
+
 /// The LFOs rest through their delay, then are triangles that rise first: the volume moves by the
 /// depth at each look, every 64 frames, and is there 64 frames on.
 ///
@@ -606,6 +693,7 @@ fn the_sends_take_their_share_after_the_pan() {
         pan: Bipolar::clamped(0.5),
         reverb: Some(Normalized::clamped(1.0)),
         chorus: Some(Normalized::clamped(0.0)),
+        ..Mix::default()
     });
     assert_eq!(given, [0.125, 0.125, 0.125, 0.125, 0.0, 0.0]);
 }

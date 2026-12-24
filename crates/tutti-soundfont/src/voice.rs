@@ -67,6 +67,9 @@ pub struct Strike {
 }
 
 /// What a device adds to a note beside what the bank and the channel's controllers say.
+///
+/// The last four are added to a generator's value for the note, after its modulators, and the
+/// sum is kept in the generator's range (§10.5). The NRPN reach of §9.6.3 does not limit them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mix {
     /// A gain over the bank's.
@@ -77,6 +80,14 @@ pub struct Mix {
     pub reverb: Option<Normalized>,
     /// The chorus send in place of the bank's.
     pub chorus: Option<Normalized>,
+    /// Added to the filter's cutoff, `initialFilterFc` (§8.1.2, generator 8).
+    pub cutoff: Cents,
+    /// Added to how far the vibrato LFO moves the pitch, `vibLfoToPitch` (generator 6).
+    pub vibrato: Cents,
+    /// Added to how far the modulation LFO moves the cutoff, `modLfoToFilterFc` (generator 10).
+    pub filter_sweep: Cents,
+    /// Added to how far the modulation LFO moves the volume, `modLfoToVolume` (generator 13).
+    pub tremolo: Db,
 }
 
 impl Default for Mix {
@@ -87,6 +98,10 @@ impl Default for Mix {
             pan: Bipolar::NEUTRAL,
             reverb: None,
             chorus: None,
+            cutoff: Cents::new(0.0),
+            vibrato: Cents::new(0.0),
+            filter_sweep: Cents::new(0.0),
+            tremolo: Db::new(0.0),
         }
     }
 }
@@ -203,6 +218,12 @@ impl Values {
         self.of[generator as usize]
     }
 
+    /// `generator` with `amount`, in its units, added, within its range.
+    fn moved(&self, generator: G, amount: f64) -> f64 {
+        let (low, high) = generator.range().into_inner();
+        (self.get(generator) + amount).clamp(f64::from(low), f64::from(high))
+    }
+
     /// The time `generator` states, with `scaled` timecents added (§9.3).
     fn seconds(&self, generator: G, scaled: f64) -> Seconds {
         if self.instant[generator as usize] {
@@ -213,10 +234,10 @@ impl Values {
     }
 
     /// The gain in centibels with the modulation LFO at `swell`: down by the attenuation and by
-    /// half the resonance (§9.1.3), up by the tremolo.
-    fn level(&self, swell: f64) -> f64 {
+    /// half the resonance (§9.1.3), up by the tremolo, which `added` centibels deepen.
+    fn level(&self, swell: f64, added: f64) -> f64 {
         -self.get(G::InitialAttenuation) - self.get(G::InitialFilterQ) / 2.0
-            + self.get(G::ModLfoToVolume) * swell
+            + self.moved(G::ModLfoToVolume, added) * swell
     }
 
     /// The volume envelope (§8.1.2, generators 33 to 40).
@@ -395,7 +416,7 @@ impl Voice {
                 filter: SvfCoefficients::IDENTITY,
                 bypass: true,
                 speed: ReadRate::NEUTRAL,
-                gain: amplitude(values.level(0.0)),
+                gain: amplitude(values.level(0.0, 0.0)),
                 gains: [0.0; PLANES],
                 steps: [0.0; PLANES],
                 ended: false,
@@ -640,7 +661,7 @@ impl Voice {
                     + layer.correction().get()
                     + values.get(G::ModEnvToPitch) * part.modulation.level().get()
                     + values.get(G::ModLfoToPitch) * part.swell.value()
-                    + values.get(G::VibLfoToPitch) * part.vibrato.value()
+                    + values.moved(G::VibLfoToPitch, mix.vibrato.get()) * part.vibrato.value()
                     + pitch.get()
                     + note.offset.get()
                     + glide;
@@ -657,16 +678,18 @@ impl Voice {
             let envelope = part.modulation.level().get();
             let swell = part.swell.value();
 
-            let cutoff = values.get(G::InitialFilterFc)
+            let cutoff = values.moved(G::InitialFilterFc, mix.cutoff.get())
                 + values.get(G::ModEnvToFilterFc) * envelope
-                + values.get(G::ModLfoToFilterFc) * swell;
+                + values.moved(G::ModLfoToFilterFc, mix.filter_sweep.get()) * swell;
             let resonance = values.get(G::InitialFilterQ);
             part.bypass = cutoff >= 13_500.0 && resonance <= 0.0;
             if let Some(filter) = low_pass(cutoff, resonance, rate) {
                 part.filter = filter;
             }
 
-            part.gain = amplitude(values.level(swell)) * mix.gain.get();
+            // A decibel is ten centibels.
+            let level = values.level(swell, 10.0 * mix.tremolo.get());
+            part.gain = amplitude(level) * mix.gain.get();
             let pan = Pan::clamped(values.get(G::Pan) / 500.0 + mix.pan.get());
             let (left, right): (f64, f64) = pan_gains(pan, PanLaw::Linear);
             let (left, right) = (part.gain * left, part.gain * right);
