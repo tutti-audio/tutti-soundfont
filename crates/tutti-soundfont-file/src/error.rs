@@ -6,7 +6,7 @@ use core::fmt;
 /// The four characters that identify a RIFF chunk or list form (§3.1).
 ///
 /// ```
-/// use tutti_sf2::ChunkId;
+/// use tutti_soundfont_file::ChunkId;
 ///
 /// assert_eq!(ChunkId(*b"phdr").to_string(), "phdr");
 /// ```

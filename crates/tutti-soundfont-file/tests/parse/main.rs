@@ -7,8 +7,8 @@ mod std_traits;
 mod structure;
 mod zones;
 
-use tutti_sf2::{Ignored, ParseError, Sf2, parse};
-use tutti_sf2_testing::Bank;
+use tutti_soundfont_file::{Ignored, ParseError, Sf2, parse};
+use tutti_soundfont_file_testing::Bank;
 
 /// The bytes of `bank`, which a test leaks so that the model can borrow them.
 fn bytes(bank: &Bank) -> &'static [u8] {

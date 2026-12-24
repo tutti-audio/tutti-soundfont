@@ -32,7 +32,7 @@
 //! # Example
 //!
 //! ```
-//! use tutti_sf2::{ParseError, parse};
+//! use tutti_soundfont_file::{ParseError, parse};
 //!
 //! assert_eq!(parse(b"RIFF\x04\0\0\0WAVE").unwrap_err(), ParseError::NotSoundFont);
 //! ```

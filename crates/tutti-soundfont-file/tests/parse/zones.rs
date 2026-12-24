@@ -3,11 +3,11 @@
 use crate::{one_ignored, read, refused};
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_sf2::{
+use tutti_soundfont_file::{
     ChunkId, ExclusiveClass, Ignored, KeyRange, Level, SampleGenerators, SampleMode,
     ValueGenerator, ValueGenerators, VelocityRange,
 };
-use tutti_sf2_testing::{
+use tutti_soundfont_file_testing::{
     Bank, Generator, Instrument, Preset, Zone, amount, instrument, keys, modulator, sample,
     velocities, zone,
 };
@@ -47,7 +47,7 @@ fn velocity_range(low: u8, high: u8) -> Option<VelocityRange> {
 
 /// The one instrument zone of `bank` and the one thing ignored.
 #[track_caller]
-fn instrument_zone(bank: &Bank) -> (tutti_sf2::InstrumentZone, Ignored) {
+fn instrument_zone(bank: &Bank) -> (tutti_soundfont_file::InstrumentZone, Ignored) {
     let (sf2, what) = one_ignored(bank);
     let [zone] = &sf2.instruments()[0].zones[..] else {
         panic!("one zone");
@@ -130,7 +130,7 @@ fn records_no_header_reaches_are_listed() {
     // A first preset of one zone, which the header's index is then moved past.
     let mut riff = with_preset(vec![zone([amount(17, 1), instrument(0)])]).riff();
     riff.data_mut(b"phdr")[24] = 1;
-    let sf2 = tutti_sf2::parse(riff.bytes().leak()).unwrap();
+    let sf2 = tutti_soundfont_file::parse(riff.bytes().leak()).unwrap();
     let unreferenced = |chunk: &[u8; 4], records| Ignored::Unreferenced {
         chunk: ChunkId(*chunk),
         records,

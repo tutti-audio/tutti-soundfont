@@ -1,4 +1,4 @@
-# SoundFont Technical Specification 2.04: the clauses of the file format, the `tutti-sf2` list.
+# SoundFont Technical Specification 2.04: the clauses of the file format, the `tutti-soundfont-file` list.
 # Nothing of the specification is quoted here. What a synthesizer does with a bank (§8.4, §9) is not here.
 # id | side | kind | section | status | paraphrase | note
 # The columns and statuses are in xtask/src/conformance/mod.rs; `cargo xtask check-conformance` checks them.

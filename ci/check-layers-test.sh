@@ -49,26 +49,26 @@ fresh
 expect pass "the workspace as it is"
 
 fresh
-add tutti-sf2 dependencies 'xtask = { path = "../../xtask" }'
+add tutti-soundfont-file dependencies 'xtask = { path = "../../xtask" }'
 expect fail "a dependency on an unpublished crate" \
-  "tutti-sf2 depends on xtask, which has no level"
+  "tutti-soundfont-file depends on xtask, which has no level"
 
 fresh
-add tutti-sf2 build-dependencies 'xtask = { path = "../../xtask" }'
+add tutti-soundfont-file build-dependencies 'xtask = { path = "../../xtask" }'
 expect fail "a build dependency on an unpublished crate" \
-  "tutti-sf2 depends on xtask, which has no level [build]"
+  "tutti-soundfont-file depends on xtask, which has no level [build]"
 
 fresh
-add tutti-sf2 dev-dependencies 'xtask = { path = "../../xtask" }'
+add tutti-soundfont-file dev-dependencies 'xtask = { path = "../../xtask" }'
 expect pass "a dev-dependency"
 
 fresh
-sed -i.orig 's/^| 0 | \[`tutti-sf2`\]/| 1 | [`tutti-sf2`]/' "$scratch/ws/README.md"
+sed -i.orig 's/^| 0 | \[`tutti-soundfont-file`\]/| 1 | [`tutti-soundfont-file`]/' "$scratch/ws/README.md"
 expect fail "a row above its crate's level" \
-  "tutti-sf2 is at level 1 in the README table; its dependencies put it at level 0"
+  "tutti-soundfont-file is at level 1 in the README table; its dependencies put it at level 0"
 
 fresh
-sed -i.orig '/^| 0 | \[`tutti-sf2`\]/d' "$scratch/ws/README.md"
-expect fail "a crate with no row" "tutti-sf2 has no row in the README table"
+sed -i.orig '/^| 0 | \[`tutti-soundfont-file`\]/d' "$scratch/ws/README.md"
+expect fail "a crate with no row" "tutti-soundfont-file has no row in the README table"
 
 exit $failed

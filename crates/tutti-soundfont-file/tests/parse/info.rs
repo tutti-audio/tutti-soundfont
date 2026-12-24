@@ -1,8 +1,8 @@
 //! The INFO list and the sample data.
 
 use crate::{one_ignored, read};
-use tutti_sf2::{ChunkId, Ignored, LowBytesFault, Text, Version};
-use tutti_sf2_testing::{Bank, version};
+use tutti_soundfont_file::{ChunkId, Ignored, LowBytesFault, Text, Version};
+use tutti_soundfont_file_testing::{Bank, version};
 
 /// The default bank with the INFO sub-chunk `id` holding `data`, or without it.
 fn with_info(id: &[u8; 4], data: Option<&[u8]>) -> Bank {
@@ -14,7 +14,7 @@ fn with_info(id: &[u8; 4], data: Option<&[u8]>) -> Bank {
     bank
 }
 
-fn rom_of<'a>(sf2: &tutti_sf2::Sf2<'a>) -> Option<(&'a [u8], Version)> {
+fn rom_of<'a>(sf2: &tutti_soundfont_file::Sf2<'a>) -> Option<(&'a [u8], Version)> {
     let rom = sf2.info().rom?;
     Some((rom.0.to_bytes(), rom.1))
 }

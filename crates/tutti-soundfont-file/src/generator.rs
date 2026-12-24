@@ -13,7 +13,7 @@ use tutti_units::Unit;
 /// one's number is its operator in the file.
 ///
 /// ```
-/// use tutti_sf2::ValueGenerator;
+/// use tutti_soundfont_file::ValueGenerator;
 ///
 /// assert_eq!(ValueGenerator::InitialFilterFc as u16, 8);
 /// assert_eq!(ValueGenerator::InitialFilterFc.default_amount(), 13_500);
@@ -287,7 +287,7 @@ pub enum SampleMode {
 /// other notes of the class in the preset.
 ///
 /// ```
-/// use tutti_sf2::ExclusiveClass;
+/// use tutti_soundfont_file::ExclusiveClass;
 ///
 /// assert_eq!(ExclusiveClass::new(1).map(ExclusiveClass::get), Some(1));
 /// assert_eq!(ExclusiveClass::new(0), None);

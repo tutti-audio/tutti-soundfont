@@ -2,8 +2,8 @@
 
 use crate::{one_ignored, read, refused};
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_sf2::{Ignored, ParseError, SampleChannel, SampleHeader};
-use tutti_sf2_testing::{Bank, Sample};
+use tutti_soundfont_file::{Ignored, ParseError, SampleChannel, SampleHeader};
+use tutti_soundfont_file_testing::{Bank, Sample};
 use tutti_units::{Cents, SampleRate};
 
 const ROM: u16 = 0x8000;
@@ -20,7 +20,7 @@ fn with(samples: &[Sample]) -> Bank {
     };
     bank.info.push((*b"irom", b"1MGM\0\0".to_vec()));
     bank.info
-        .push((*b"iver", tutti_sf2_testing::version(1, 36)));
+        .push((*b"iver", tutti_soundfont_file_testing::version(1, 36)));
     bank
 }
 
@@ -215,12 +215,16 @@ fn what_was_ignored_is_in_file_order() {
     bank.info.push((*b"abcd", vec![]));
     bank.sm24 = Some(vec![0]);
     let inner = &mut bank.instruments[0].zones[0];
-    inner.generators.insert(0, tutti_sf2_testing::amount(14, 0));
+    inner
+        .generators
+        .insert(0, tutti_soundfont_file_testing::amount(14, 0));
     inner
         .modulators
-        .push(tutti_sf2_testing::modulator(1, 48, 0));
+        .push(tutti_soundfont_file_testing::modulator(1, 48, 0));
     let outer = &mut bank.presets[0].zones[0];
-    outer.generators.insert(0, tutti_sf2_testing::amount(14, 0));
+    outer
+        .generators
+        .insert(0, tutti_soundfont_file_testing::amount(14, 0));
     let chunks: Vec<_> = read(&bank)
         .ignored()
         .iter()
@@ -228,8 +232,8 @@ fn what_was_ignored_is_in_file_order() {
             Ignored::InfoChunk { .. } => "info",
             Ignored::LowBytes { .. } => "sm24",
             Ignored::UnknownGenerator { level, .. } => match level {
-                tutti_sf2::Level::Preset => "pgen",
-                tutti_sf2::Level::Instrument => "igen",
+                tutti_soundfont_file::Level::Preset => "pgen",
+                tutti_soundfont_file::Level::Instrument => "igen",
             },
             Ignored::UnknownSource { .. } => "imod",
             Ignored::SampleType { .. } => "shdr",

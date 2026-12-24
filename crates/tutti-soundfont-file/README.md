@@ -1,4 +1,4 @@
-# tutti-sf2
+# tutti-soundfont-file
 
 Reads SoundFont 2 compatible banks (*SoundFont Technical Specification* 2.04) into a validated
 model. It does no input or output and no synthesis, and it is `no_std` with `alloc`.

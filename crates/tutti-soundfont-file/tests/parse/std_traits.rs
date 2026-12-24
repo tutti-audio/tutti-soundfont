@@ -5,11 +5,13 @@ use std::borrow::Cow;
 use std::ops::{Bound, RangeBounds, RangeInclusive};
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_sf2::{
+use tutti_soundfont_file::{
     ChunkId, Destination, Ignored, KeyRange, Level, LowBytesFault, Sf2, ValueGenerator,
     VelocityRange,
 };
-use tutti_sf2_testing::{Bank, Instrument, Sample, amount, instrument, modulator, sample, zone};
+use tutti_soundfont_file_testing::{
+    Bank, Instrument, Sample, amount, instrument, modulator, sample, zone,
+};
 
 /// A bank whose preset names its second instrument, which names its second sample and links its
 /// first modulator to its second.

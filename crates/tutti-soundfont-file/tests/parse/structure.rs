@@ -1,8 +1,8 @@
 //! What refuses a file, and the container it is in.
 
 use crate::{read, refused};
-use tutti_sf2::{ChunkId, ParseError, Text, Version, parse};
-use tutti_sf2_testing::{Bank, Chunk, instrument, sample, version, zone};
+use tutti_soundfont_file::{ChunkId, ParseError, Text, Version, parse};
+use tutti_soundfont_file_testing::{Bank, Chunk, instrument, sample, version, zone};
 
 const fn id(id: &[u8; 4]) -> ChunkId {
     ChunkId(*id)
@@ -190,7 +190,7 @@ fn a_header_chunk_has_its_records() {
 /// index has something to go down from.
 fn two_of_each() -> Bank {
     let mut bank = Bank::default();
-    let modulator = tutti_sf2_testing::modulator(2, 48, 10);
+    let modulator = tutti_soundfont_file_testing::modulator(2, 48, 10);
     let mut preset = zone([instrument(0)]);
     preset.modulators.push(modulator);
     let mut inner = zone([sample(0)]);

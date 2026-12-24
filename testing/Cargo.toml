@@ -1,5 +1,5 @@
 [package]
-name = "tutti-sf2-testing"
+name = "tutti-soundfont-file-testing"
 version = "0.0.0"
 edition.workspace = true
 rust-version.workspace = true

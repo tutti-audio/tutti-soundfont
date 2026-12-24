@@ -16,7 +16,7 @@ const LINK_DESTINATION: u16 = 0x8000;
 ///
 /// ```
 /// use tutti_midi1::U7;
-/// use tutti_sf2::SourceController;
+/// use tutti_soundfont_file::SourceController;
 ///
 /// assert!(SourceController::new(U7::new(7).unwrap()).is_some());
 /// assert!(SourceController::new(U7::new(6).unwrap()).is_none());

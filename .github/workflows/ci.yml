@@ -32,9 +32,9 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       # Every crate builds for the web.
-      - run: cargo check --target wasm32-unknown-unknown --locked -p tutti-sf2
+      - run: cargo check --target wasm32-unknown-unknown --locked -p tutti-soundfont-file
       # The no_std crates build for a target with no std (alloc comes with it).
-      - run: cargo build --target x86_64-unknown-none --locked -p tutti-sf2
+      - run: cargo build --target x86_64-unknown-none --locked -p tutti-soundfont-file
 
   # The spec is the oracle: every clause of conformance/*.txt says where it stands, and the
   # `/// Spec:` test tags name those clauses (xtask/src/conformance).
@@ -75,7 +75,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: rustup show
       - run: |
-          for crate in tutti-sf2; do
+          for crate in tutti-soundfont-file; do
             files=$(cargo package -p "$crate" --list --locked)
             for required in Cargo.toml README.md LICENSE-MIT LICENSE-APACHE src/lib.rs; do
               echo "$files" | grep -qx "$required" || { echo "missing from the $crate package: $required"; exit 1; }

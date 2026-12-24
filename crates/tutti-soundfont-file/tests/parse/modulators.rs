@@ -2,12 +2,12 @@
 
 use crate::{one_ignored, read};
 use tutti_midi1::U7;
-use tutti_sf2::{
+use tutti_soundfont_file::{
     Controller, Curve, Destination, Direction, Ignored, Level, Modulator, Polarity, Source,
     SourceController, Transform, ValueGenerator,
 };
-use tutti_sf2_testing::{Bank, sample, zone};
-use tutti_sf2_testing::{Modulator as Record, modulator};
+use tutti_soundfont_file_testing::{Bank, sample, zone};
+use tutti_soundfont_file_testing::{Modulator as Record, modulator};
 
 /// The destination word of a link to record `index` of the zone.
 const fn link(index: u16) -> u16 {
@@ -193,7 +193,7 @@ fn the_terminal_record_is_ignored() {
     // A terminal record that would be a modulator, were it one.
     riff.data_mut(b"imod")
         .copy_from_slice(&[2, 0, 48, 0, 1, 0, 0, 0, 0, 0]);
-    let sf2 = tutti_sf2::parse(riff.bytes().leak()).unwrap();
+    let sf2 = tutti_soundfont_file::parse(riff.bytes().leak()).unwrap();
     assert_eq!(sf2.instruments()[0].zones[0].modulators, []);
     assert_eq!(sf2.ignored(), []);
 }

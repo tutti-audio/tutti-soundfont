@@ -335,18 +335,18 @@ dependencies = [
 ]
 
 [[package]]
-name = "tutti-sf2"
+name = "tutti-soundfont-file"
 version = "0.1.0"
 dependencies = [
  "thiserror",
  "tutti-buffers",
  "tutti-midi1",
- "tutti-sf2-testing",
+ "tutti-soundfont-file-testing",
  "tutti-units",
 ]
 
 [[package]]
-name = "tutti-sf2-testing"
+name = "tutti-soundfont-file-testing"
 version = "0.0.0"
 
 [[package]]

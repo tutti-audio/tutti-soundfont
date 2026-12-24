@@ -1,5 +1,5 @@
 [package]
-name = "tutti-sf2"
+name = "tutti-soundfont-file"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,7 +21,7 @@ tutti-midi1 = { workspace = true }
 tutti-units = { workspace = true }
 
 [dev-dependencies]
-tutti-sf2-testing = { workspace = true }
+tutti-soundfont-file-testing = { workspace = true }
 
 [package.metadata.docs.rs]
 all-features = true

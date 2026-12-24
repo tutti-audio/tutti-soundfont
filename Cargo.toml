@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/tutti-sf2",
+    "crates/tutti-soundfont-file",
     "testing",
     "xtask",
 ]
@@ -41,4 +41,4 @@ tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "6
 tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6022cbcc093a49b5795f350a804b3dbadcb91cd6", version = "0.1.0", default-features = false }
 # `no_std`: the `Error` derive of the error types, with core's `Error`.
 thiserror = { version = "2", default-features = false }
-tutti-sf2-testing = { path = "testing" }
+tutti-soundfont-file-testing = { path = "testing" }
