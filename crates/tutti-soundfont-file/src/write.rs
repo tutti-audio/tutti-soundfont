@@ -14,11 +14,11 @@ use crate::content::{Content, Pcm, Runs, SampleFault, check_loop};
 use crate::convert::Change;
 use crate::generator::{KeyRange, SampleGenerators, SampleMode, ValueGenerators, VelocityRange};
 use crate::modulator::Modulator;
-use crate::owned::{Bank, PresetIndex, Slot, linked_to};
+use crate::owned::{Bank, Slot, linked_to};
+use crate::rewrite::Rewrites;
 use crate::sample::{PcmSpan, SampleChannel};
 use crate::stream::Stream;
 use crate::zone::{InstrumentIndex, SampleIndex};
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 /// The version a written file states: 2.04, the one that has `sm24` (§5.1, §6.2).
@@ -90,38 +90,6 @@ pub enum EncodeError {
         /// The side of the pair.
         sample: SampleIndex,
     },
-    /// Two presets have one name (§7.2).
-    #[error("presets {} and {} have one name", first.get(), second.get())]
-    PresetName {
-        /// The earlier of the two.
-        first: PresetIndex,
-        /// The later.
-        second: PresetIndex,
-    },
-    /// Two presets have one bank and number (§7.2).
-    #[error("presets {} and {} have one bank and number", first.get(), second.get())]
-    PresetNumber {
-        /// The earlier of the two.
-        first: PresetIndex,
-        /// The later.
-        second: PresetIndex,
-    },
-    /// Two instruments have one name (§7.6).
-    #[error("instruments {} and {} have one name", first.get(), second.get())]
-    InstrumentName {
-        /// The earlier of the two.
-        first: InstrumentIndex,
-        /// The later.
-        second: InstrumentIndex,
-    },
-    /// Two samples have one name (§7.10).
-    #[error("samples {} and {} have one name", first.get(), second.get())]
-    SampleName {
-        /// The earlier of the two.
-        first: SampleIndex,
-        /// The later.
-        second: SampleIndex,
-    },
     /// More preset or instrument zones than 16 bits count.
     #[error("there are more zones than a file can index")]
     TooManyZones,
@@ -134,17 +102,6 @@ pub enum EncodeError {
     /// More bytes than a 32-bit size states.
     #[error("the bank is larger than a file can be")]
     TooLarge,
-}
-
-/// The first two items with one key: the earlier and the later.
-fn repeated<K: Ord, I: Copy>(items: impl Iterator<Item = (K, I)>) -> Option<(I, I)> {
-    let mut seen = BTreeMap::new();
-    for (key, item) in items {
-        if let Some(first) = seen.insert(key, item) {
-            return Some((first, item));
-        }
-    }
-    None
 }
 
 /// The keys and velocities that zones have taken: the velocities of each key, one bit each.
@@ -361,9 +318,8 @@ fn numbers<T>(places: &[Option<T>]) -> Vec<usize> {
 }
 
 /// The `shdr` records, the number of points of the PCM samples in `smpl`, and the number of
-/// bytes of the streams after them. A sample at a place in `rewritten`, which is in order, has
-/// its loop stated 8 points in from each end.
-fn sample_headers(slots: &[Option<Slot>], rewritten: &[usize]) -> (Vec<u8>, u64, u64) {
+/// bytes of the streams after them, with what `rewrites` states in place of the bank's.
+fn sample_headers(slots: &[Option<Slot>], rewrites: &Rewrites) -> (Vec<u8>, u64, u64) {
     let number = numbers(slots);
     let mut out = Vec::new();
     let points: u64 = slots
@@ -389,7 +345,7 @@ fn sample_headers(slots: &[Option<Slot>], rewritten: &[usize]) -> (Vec<u8>, u64,
     let placed = slots.iter().enumerate();
     for (place, slot) in placed.filter_map(|(place, slot)| Some((place, slot.as_ref()?))) {
         let sample = &slot.sample;
-        let rewrite = rewritten.binary_search(&place).is_ok();
+        let rewrite = rewrites.loops.binary_search(&place).is_ok();
         // The loop as written, counted from the sample's first point. One that is rewritten
         // or meets the minimum lengths lies within the sample.
         let written = |range: core::ops::Range<i64>, length: u32| {
@@ -447,8 +403,9 @@ fn sample_headers(slots: &[Option<Slot>], rewritten: &[usize]) -> (Vec<u8>, u64,
             .and_then(|to| number.get(to.get()))
             .map_or(0, |&to| to as u16);
         let key = sample.original_key.map_or(255, |key| key.get());
+        let name = rewrites.sample_names.get(&place).unwrap_or(&sample.name);
         record(
-            sample.name.field(),
+            name.field(),
             span,
             sample.rate.get(),
             [key, sample.correction.to_le_bytes()[0]],
@@ -482,8 +439,7 @@ pub(crate) struct Plan<'a> {
     points: u64,
     stream_bytes: u64,
     wide: bool,
-    /// The places of the samples whose loops are rewritten, in order.
-    rewritten: Vec<usize>,
+    rewrites: Rewrites,
 }
 
 /// Gathers small writes into larger ones.
@@ -544,10 +500,7 @@ impl Plan<'_> {
 
     /// What the file states otherwise than the bank has it.
     pub(crate) fn changes(&self) -> Vec<Change> {
-        let rewritten = self.rewritten.iter();
-        rewritten
-            .map(|&sample| Change::LoopRewritten { sample })
-            .collect()
+        self.rewrites.changes()
     }
 
     /// Writes the file to `sink`. The sizes have been checked: each fits 32 bits.
@@ -681,28 +634,6 @@ impl Bank {
         Ok(())
     }
 
-    /// Refuses two presets, two instruments or two samples with one name, and two presets with
-    /// one bank and number (§7.2, §7.6, §7.10). Names are case-sensitive.
-    fn check_unique(&self) -> Result<(), EncodeError> {
-        let presets = self.presets().map(|(at, p)| (p.name.field(), at));
-        if let Some((first, second)) = repeated(presets) {
-            return Err(EncodeError::PresetName { first, second });
-        }
-        let numbers = self.presets().map(|(at, p)| ((p.bank, p.number), at));
-        if let Some((first, second)) = repeated(numbers) {
-            return Err(EncodeError::PresetNumber { first, second });
-        }
-        let instruments = self.instruments().map(|(at, i)| (i.name.field(), at));
-        if let Some((first, second)) = repeated(instruments) {
-            return Err(EncodeError::InstrumentName { first, second });
-        }
-        let samples = self.samples().map(|(at, s)| (s.name.field(), at));
-        if let Some((first, second)) = repeated(samples) {
-            return Err(EncodeError::SampleName { first, second });
-        }
-        Ok(())
-    }
-
     /// Refuses a sample under 48 points and a loop under the minimum lengths that a zone plays
     /// (§7.10), and answers the places, in order, of the samples whose header loops, which no
     /// zone plays, are to be rewritten.
@@ -740,15 +671,18 @@ impl Bank {
     }
 
     /// The `pdta` list, and what `smpl` holds.
-    fn hydra(&self, rewritten: &[usize]) -> Result<Hydra, EncodeError> {
+    fn hydra(&self, rewrites: &Rewrites) -> Result<Hydra, EncodeError> {
         let mut presets = Level::default();
         let mut phdr = Vec::new();
         let number = numbers(&self.instruments);
-        for (_, preset) in self.presets() {
-            let name = preset.name.field();
+        for (at, preset) in self.presets() {
+            let place = at.get();
+            let name = rewrites.preset_names.get(&place).unwrap_or(&preset.name);
+            let slot = rewrites.numbers.get(&place);
+            let (in_bank, program) = slot.copied().unwrap_or((preset.bank, preset.number));
             let reserved = [preset.library, preset.genre, preset.morphology];
-            let at = [preset.number, preset.bank];
-            preset_header(&mut phdr, name, at, presets.zones, reserved);
+            let zones = presets.zones;
+            preset_header(&mut phdr, name.field(), [program, in_bank], zones, reserved);
             if let Some(global) = &preset.global {
                 presets.zone(&Zone {
                     keys: global.keys,
@@ -781,8 +715,9 @@ impl Bank {
             inst.extend(name);
             inst.extend(word(zones));
         };
-        for (_, instrument) in self.instruments() {
-            header(instrument.name.field(), instruments.zones);
+        for (at, instrument) in self.instruments() {
+            let name = rewrites.instrument_names.get(&at.get());
+            header(name.unwrap_or(&instrument.name).field(), instruments.zones);
             if let Some(global) = &instrument.global {
                 instruments.zone(&Zone {
                     keys: global.keys,
@@ -808,7 +743,7 @@ impl Bank {
         header(terminal(b"EOI"), instruments.zones);
         instruments.close()?;
 
-        let (shdr, points, stream_bytes) = sample_headers(&self.samples, rewritten);
+        let (shdr, points, stream_bytes) = sample_headers(&self.samples, rewrites);
         let mut pdta = b"pdta".to_vec();
         let chunks: [(&[u8; 4], &[u8]); 9] = [
             (b"phdr", &phdr),
@@ -841,13 +776,13 @@ impl Bank {
         }
         self.check_pairs()?;
         self.check_pairs_once()?;
-        self.check_unique()?;
-        let rewritten = self.check_minimums()?;
+        let loops = self.check_minimums()?;
+        let rewrites = self.unique_headers(loops);
         let Hydra {
             pdta,
             points,
             stream_bytes,
-        } = self.hydra(&rewritten)?;
+        } = self.hydra(&rewrites)?;
         let mut samples = Vec::new();
         let mut streams = Vec::new();
         for (_, sample) in self.samples() {
@@ -873,7 +808,7 @@ impl Bank {
             points,
             stream_bytes,
             wide,
-            rewritten,
+            rewrites,
         };
         // Every other size is a part of the file's, and every position is in `smpl`.
         size(plan.file_size())?;
@@ -889,12 +824,18 @@ impl Bank {
     /// `sampleModes` says so, and plays the header's loop moved by its loop offsets.
     /// What is refused for a sample's lengths, [`repair`](Self::repair) can add points to.
     ///
+    /// Presets, instruments and samples each have names of their own in the file: the later of two
+    /// with one name is cut to fit and ends in `~2`, or the next number that is free. Of presets
+    /// with one bank and number the first keeps them, as the active one (§7.2), and a later one
+    /// is written with a bank and number no preset has, its own number in the highest free bank
+    /// where it can be (bank 128 stays 128). One that no MIDI message can name is given another
+    /// that none can. Each is listed as a [`Change`], and the bank is as it was.
+    ///
     /// # Errors
     ///
     /// An [`EncodeError`] for a bank with a sample under 48 points, or a zone that loops a sample
     /// whose header loop or whose offset loop breaks the minimum lengths; or one that has no preset or instrument, splits a stereo pair
-    /// between instruments or can sound one twice at once, has two of a kind with one name or
-    /// two presets with one bank and number, or is too large for the file's counts and sizes.
+    /// between instruments or can sound one twice at once, or is too large for the file's counts and sizes.
     pub fn to_vec(&self) -> Result<(Vec<u8>, Vec<Change>), EncodeError> {
         let plan = self.plan()?;
         let length = usize::try_from(plan.file_size()).map_err(|_| EncodeError::TooLarge)?;

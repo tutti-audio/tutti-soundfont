@@ -1,6 +1,6 @@
 //! What a bank that was read becomes.
 
-use crate::{name, text};
+use crate::text;
 use tutti_soundfont_file::{
     Bank, BankError, Change, ChunkId, Content, EncodeError, Pcm, Points, SampleChannel,
     SampleFault, SampleSource, Sf2, parse,
@@ -564,31 +564,24 @@ fn a_sample_at_a_rate_no_bank_holds_is_left_out() {
 }
 
 #[test]
-fn what_is_read_twice_over_is_kept_until_the_bank_is_written() {
+fn what_is_read_twice_over_is_kept_and_written_apart() {
     let mut file = two(Sample::default());
     file.presets[1].number = 0;
     file.presets[1].name = "preset";
-    let (mut bank, changes) = convert(&file);
+    let (bank, changes) = convert(&file);
     assert_eq!(changes, []);
-    let presets: Vec<_> = bank.presets().map(|(at, p)| (at, p.clone())).collect();
-    let (at, mut preset) = presets[1].clone();
-    assert!(matches!(bank.to_vec(), Err(EncodeError::PresetName { .. })));
-    preset.name = name("second");
-    bank.set_preset(at, preset.clone()).expect("in place");
-    assert!(matches!(
-        bank.to_vec(),
-        Err(EncodeError::PresetNumber { .. })
-    ));
-    preset.number = 1;
-    bank.set_preset(at, preset).expect("in place");
-
-    let samples: Vec<_> = bank.samples().map(|(at, s)| (at, s.clone())).collect();
-    let (first, (second, mut renamed)) = (samples[0].0, samples[1].clone());
+    let (bytes, written) = bank.to_vec().expect("written");
     assert_eq!(
-        bank.to_vec(),
-        Err(EncodeError::SampleName { first, second })
+        written,
+        [
+            Change::NameRewritten { sample: 1 },
+            Change::PresetNameRewritten { preset: 1 },
+            Change::PresetRenumbered {
+                preset: 1,
+                bank: 127,
+                number: 0
+            },
+        ]
     );
-    renamed.name = name("second");
-    bank.set_sample(second, renamed).expect("in place");
-    assert!(bank.to_vec().is_ok());
+    assert_eq!(convert_bytes(&bytes).1, []);
 }

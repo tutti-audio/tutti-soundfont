@@ -5,7 +5,7 @@ use tutti_buffers::I24;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_soundfont_file::{
-    Bank, BankInfo, Content, EncodeError, ExclusiveClass, InfoText, InstrumentGlobal,
+    Bank, BankInfo, Change, Content, EncodeError, ExclusiveClass, InfoText, InstrumentGlobal,
     InstrumentZone, KeyRange, Pcm, PcmSpan, RomSpan, SampleGenerators, SampleIndex, SampleMode,
     ValueGenerator, VelocityRange, Version,
 };
@@ -454,67 +454,128 @@ fn a_pair_sounds_once_for_each_note() {
     assert_eq!(written(bank), Ok(()));
 }
 
+/// The names a written file states in the chunk `id`, whose records have `size` bytes, the
+/// terminal one left out.
+fn written_names(file: &[u8], id: &[u8; 4], size: usize) -> Vec<String> {
+    let records = find(file, b"pdta", id).expect("written");
+    let records = records[..records.len() - size].chunks(size);
+    records
+        .map(|record| {
+            let name = record[..20].split(|&b| b == 0).next().expect("a name");
+            String::from_utf8(name.to_vec()).expect("ASCII")
+        })
+        .collect()
+}
+
 /// Spec: sf2/7.10#15
 #[test]
-fn presets_instruments_and_samples_have_names_of_their_own() {
-    let (mut bank, first, at, preset_at) = bank();
-    // A sample, an instrument and a preset may share a name between them.
-    let mut shared = named(sample(48), "instrument");
-    let second = bank.push_sample(shared.clone()).expect("a sample");
-    assert!(bank.to_vec().is_ok());
+fn a_written_file_gives_each_sample_instrument_and_preset_a_name_of_its_own() {
+    let (mut bank, _, at, _) = bank();
+    // A sample, an instrument and a preset may share a name between them, and names are
+    // case-sensitive.
+    for other in ["instrument", "Sample"] {
+        bank.push_sample(named(sample(48), other))
+            .expect("a sample");
+    }
+    assert_eq!(bank.to_vec().expect("written").1, []);
 
-    shared.name = name("sample");
-    bank.set_sample(second, shared.clone()).expect("in place");
-    assert_eq!(
-        bank.to_vec(),
-        Err(EncodeError::SampleName { first, second })
-    );
-    // Names are case-sensitive.
-    shared.name = name("Sample");
-    bank.set_sample(second, shared).expect("in place");
-    assert!(bank.to_vec().is_ok());
-
-    let mut other = instrument(vec![zone(second)]);
-    let twin = bank.push_instrument(other.clone()).expect("an instrument");
-    assert_eq!(
-        bank.to_vec(),
-        Err(EncodeError::InstrumentName {
-            first: at,
-            second: twin
-        })
-    );
-    other.name = name("other");
-    bank.set_instrument(twin, other).expect("in place");
-
+    // Two more named "sample", and one that has the name the first of them would get.
+    for other in ["sample", "sample~2", "sample"] {
+        bank.push_sample(named(sample(48), other))
+            .expect("a sample");
+    }
+    let long = "abcdefghijklmnopqrst";
+    for _ in 0..2 {
+        bank.push_sample(named(sample(48), long)).expect("a sample");
+    }
+    let twin = instrument(bank.instrument(at).expect("there").zones.clone());
+    let twin = bank.push_instrument(twin).expect("an instrument");
     let mut again = preset(twin);
     again.number = 1;
-    let next = bank.push_preset(again.clone()).expect("a preset");
+    let next = bank.push_preset(again).expect("a preset");
+
+    let before = bank.clone();
+    let (file, changes) = bank.to_vec().expect("written");
     assert_eq!(
-        bank.to_vec(),
-        Err(EncodeError::PresetName {
-            first: preset_at,
-            second: next
-        })
+        written_names(&file, b"shdr", 46),
+        [
+            "sample",
+            "instrument",
+            "Sample",
+            "sample~3",
+            "sample~2",
+            "sample~4",
+            long,
+            "abcdefghijklmnopq~2",
+        ]
     );
-    again.name = name("again");
-    bank.set_preset(next, again).expect("in place");
-    assert!(bank.to_vec().is_ok());
+    assert_eq!(
+        written_names(&file, b"inst", 22),
+        ["instrument", "instrument~2"]
+    );
+    assert_eq!(written_names(&file, b"phdr", 38), ["preset", "preset~2"]);
+    assert_eq!(
+        changes,
+        [
+            Change::NameRewritten { sample: 3 },
+            Change::NameRewritten { sample: 5 },
+            Change::NameRewritten { sample: 7 },
+            Change::InstrumentNameRewritten {
+                instrument: twin.get()
+            },
+            Change::PresetNameRewritten { preset: next.get() },
+        ]
+    );
+    // The bank is as it was, and writes the same bytes again.
+    assert_eq!(bank, before);
+    assert_eq!(bank.to_vec().expect("written").0, file);
 }
 
 /// Spec: sf2/7.2#9
 #[test]
-fn no_two_presets_share_a_bank_and_a_number() {
-    let (mut bank, _, at, first) = bank();
-    let mut other = preset(at);
-    other.name = name("other");
-    let second = bank.push_preset(other.clone()).expect("a preset");
-    assert_eq!(
-        bank.to_vec(),
-        Err(EncodeError::PresetNumber { first, second })
-    );
-    for (number, in_bank) in [(1, 0), (0, 128)] {
+fn a_written_file_gives_each_preset_a_bank_and_number_of_its_own() {
+    let (mut bank, _, at, _) = bank();
+    let mut add = |name_of: &str, number, in_bank| {
+        let mut other = preset(at);
+        other.name = name(name_of);
         (other.number, other.bank) = (number, in_bank);
-        bank.set_preset(second, other.clone()).expect("in place");
-        assert!(bank.to_vec().is_ok(), "{number} {in_bank}");
-    }
+        bank.push_preset(other).expect("a preset");
+    };
+    // The place a second preset 0 of bank 0 would take first is taken.
+    add("high", 0, 127);
+    add("second", 0, 0);
+    add("drums", 5, 128);
+    add("more drums", 5, 128);
+    add("unnamed", 0, 300);
+    add("unnamed too", 0, 300);
+    let (file, changes) = bank.to_vec().expect("written");
+    let records = find(&file, b"pdta", b"phdr").expect("written");
+    let slots: Vec<_> = records[..records.len() - 38]
+        .chunks(38)
+        .map(|record| {
+            let word = |at: usize| u16::from_le_bytes([record[at], record[at + 1]]);
+            (word(22), word(20))
+        })
+        .collect();
+    assert_eq!(
+        slots,
+        [
+            (0, 0),
+            (127, 0),
+            (126, 0),
+            (128, 5),
+            (128, 127),
+            (300, 0),
+            (u16::MAX, 0),
+        ]
+    );
+    let moved = |preset, bank, number| Change::PresetRenumbered {
+        preset,
+        bank,
+        number,
+    };
+    assert_eq!(
+        changes,
+        [moved(2, 126, 0), moved(4, 128, 127), moved(6, u16::MAX, 0),]
+    );
 }
