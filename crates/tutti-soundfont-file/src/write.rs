@@ -308,7 +308,7 @@ fn sample_headers(slots: &[Option<Slot>]) -> (Vec<u8>, u64) {
 }
 
 /// A file laid out: everything but the sample points, which are copied out as they are written.
-struct Plan<'a> {
+pub(crate) struct Plan<'a> {
     info: Vec<u8>,
     pdta: Vec<u8>,
     samples: Vec<&'a Pcm>,
@@ -366,7 +366,7 @@ impl Plan<'_> {
     }
 
     /// Writes the file to `sink`. The sizes have been checked: each fits 32 bits.
-    fn emit<E>(&self, sink: impl FnMut(&[u8]) -> Result<(), E>) -> Result<(), E> {
+    pub(crate) fn emit<E>(&self, sink: impl FnMut(&[u8]) -> Result<(), E>) -> Result<(), E> {
         let mut out = Buffer {
             bytes: [0; 4096],
             used: 0,
@@ -541,7 +541,7 @@ impl Bank {
     }
 
     /// Lays the file out, refusing what cannot be written.
-    fn plan(&self) -> Result<Plan<'_>, EncodeError> {
+    pub(crate) fn plan(&self) -> Result<Plan<'_>, EncodeError> {
         if self.presets().next().is_none() {
             return Err(EncodeError::NoPreset);
         }

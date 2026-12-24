@@ -14,6 +14,10 @@ exclude = ["tests/"]
 [lints]
 workspace = true
 
+[features]
+# `Bank::read` and `Bank::write`, over `std::io`.
+std = []
+
 [dependencies]
 thiserror = { workspace = true }
 tutti-buffers = { workspace = true }

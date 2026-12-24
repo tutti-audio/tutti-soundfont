@@ -2,7 +2,8 @@
 //! compressed version 3 banks that extend them, into a validated model, and makes and writes banks.
 //!
 //! [`parse`] takes the bytes of a whole file and answers an [`Sf2`] or a [`ParseError`]. The
-//! crate does no input or output and no synthesis. It is `no_std` with `alloc`.
+//! crate opens no file and does no synthesis. It is `no_std` with `alloc`; the `std` feature, off
+//! by default, adds `Bank::read` and `Bank::write` over `std::io`.
 //!
 //! "SoundFont" is a trademark registered to E-mu Systems, Inc.
 //!
@@ -77,6 +78,8 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 mod bank;
 mod bank_info;
@@ -86,6 +89,8 @@ mod error;
 mod generator;
 mod ignored;
 mod info;
+#[cfg(feature = "std")]
+mod io;
 mod modulator;
 mod ogg;
 mod owned;
@@ -108,6 +113,9 @@ pub use generator::{
 };
 pub use ignored::{Ignored, Level, LowBytesFault};
 pub use info::{Info, Version};
+#[cfg(feature = "std")]
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
+pub use io::{ReadError, WriteError};
 pub use modulator::{
     Controller, Curve, Destination, Direction, Modulator, ModulatorIndex, Polarity, Source,
     SourceController, Transform,

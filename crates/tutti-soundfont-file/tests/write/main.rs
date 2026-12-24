@@ -4,6 +4,8 @@ mod builder;
 mod convert;
 mod layout;
 mod round_trip;
+#[cfg(feature = "std")]
+mod std_io;
 
 use tutti_soundfont_file::{
     Bank, Content, InfoText, Instrument, InstrumentIndex, InstrumentZone, Name, Pcm, Preset,
