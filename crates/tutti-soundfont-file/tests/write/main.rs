@@ -6,6 +6,7 @@ mod convert;
 #[cfg(feature = "sf3")]
 mod encode;
 mod layout;
+mod repair;
 mod round_trip;
 #[cfg(feature = "std")]
 mod std_io;

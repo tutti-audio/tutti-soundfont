@@ -39,7 +39,8 @@
 //! nothing a file may not. [`Bank::to_vec`] writes it as a file, the same bank
 //! giving the same bytes; what only the whole bank shows is an [`EncodeError`]. [`Bank::from_sf2`] makes one of a bank that was read, repairing
 //! nothing: what a bank cannot hold is left out and listed by [`Change`]. A sample that breaks
-//! a minimum length of §7.10 is kept as read and listed; see [`Sample::fault`].
+//! a minimum length of §7.10 is kept as read and listed; see [`Sample::fault`]. [`Bank::repair`]
+//! adds the points such a sample lacks, when the caller asks.
 //!
 //! A compressed sample is a [`Stream`], the Ogg Vorbis bytes of it. One that was read is kept
 //! as it is and written byte for byte, never encoded again. The `sf3` feature, off by default, adds
@@ -104,6 +105,7 @@ mod modulator;
 mod ogg;
 mod owned;
 mod records;
+mod repair;
 mod riff;
 mod sample;
 mod sample_data;
@@ -131,6 +133,7 @@ pub use modulator::{
     SourceController, Transform,
 };
 pub use owned::{Bank, BankError, PresetIndex};
+pub use repair::RepairError;
 pub use sample::{
     CompressedSpan, Name, PcmSpan, SampleChannel, SampleHeader, SampleKind, SampleSource,
 };

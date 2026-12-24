@@ -887,6 +887,7 @@ impl Bank {
     /// header loop breaks them is written with a loop 8 points in from each end, its audio
     /// unchanged, and listed as [`Change::LoopRewritten`]. A zone loops a sample when its
     /// `sampleModes` says so, and plays the header's loop moved by its loop offsets.
+    /// What is refused for a sample's lengths, [`repair`](Self::repair) can add points to.
     ///
     /// # Errors
     ///

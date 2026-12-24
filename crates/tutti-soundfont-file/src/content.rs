@@ -12,13 +12,13 @@ use tutti_midi1::channel_voice::NoteNumber;
 use tutti_units::Unit;
 
 /// The fewest points of a sample (§7.10).
-const LEAST_POINTS: i64 = 48;
+pub(crate) const LEAST_POINTS: i64 = 48;
 /// The fewest points of a loop (§7.10).
-const LEAST_LOOP: i64 = 32;
+pub(crate) const LEAST_LOOP: i64 = 32;
 /// The fewest points of the sample before a loop and after it (§6.3, §7.10).
-const LEAST_MARGIN: i64 = 8;
+pub(crate) const LEAST_MARGIN: i64 = 8;
 /// The points on each side of the two ends of a loop that are to be identical (§6.3, §7.10).
-const MATCHED: usize = 4;
+pub(crate) const MATCHED: usize = 4;
 
 /// What is wrong with a sample, or with a loop of one. A sample that was read may break a
 /// minimum of §7.10 ([`Sample::fault`]); the other faults are of samples that are not kept.
