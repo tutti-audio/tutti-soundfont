@@ -2,6 +2,7 @@
 
 use crate::error::ChunkId;
 use alloc::vec::Vec;
+use core::fmt;
 
 /// The preset level (`pbag`, `pmod`, `pgen`) or the instrument level (`ibag`, `imod`, `igen`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -10,6 +11,15 @@ pub enum Level {
     Preset,
     /// Instrument zones.
     Instrument,
+}
+
+impl fmt::Display for Level {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Preset => "preset",
+            Self::Instrument => "instrument",
+        })
+    }
 }
 
 /// Why `sm24` does not count (§6.2).
@@ -22,6 +32,16 @@ pub enum LowBytesFault {
     Version,
     /// Its size is not half that of `smpl`, rounded up to even.
     Size,
+}
+
+impl fmt::Display for LowBytesFault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::NoSampleData => "there is no smpl chunk to extend",
+            Self::Version => "the file's version is below 2.04",
+            Self::Size => "its size is not half that of smpl, rounded up to even",
+        })
+    }
 }
 
 /// One thing that was skipped or replaced while reading (§10.2 to §10.7).
@@ -232,6 +252,116 @@ pub enum Ignored {
         /// The `shdr` record.
         record: usize,
     },
+}
+
+impl fmt::Display for Ignored {
+    /// A phrase that names the record or chunk and what was wrong with it.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match *self {
+            Self::InfoChunk { chunk } => {
+                write!(f, "an unknown or repeated {chunk} chunk in the INFO list")
+            }
+            Self::InfoString { chunk } => write!(
+                f,
+                "the {chunk} string is unterminated, too long or not ASCII"
+            ),
+            Self::MissingInfo { chunk } => write!(f, "the mandatory {chunk} chunk is absent"),
+            Self::Rom { chunk } => write!(
+                f,
+                "the ROM is not identified: {chunk} is absent or unusable"
+            ),
+            Self::LowBytes { fault } => write!(f, "the sm24 chunk does not count: {fault}"),
+            Self::Unreferenced { chunk, records } => write!(
+                f,
+                "nothing reaches some records of {chunk} ({records} of them)"
+            ),
+            Self::ZonelessPreset { record } => {
+                write!(f, "the preset at phdr record {record} has no zone")
+            }
+            Self::ZonelessInstrument { record } => {
+                write!(f, "the instrument at inst record {record} has no zone")
+            }
+            Self::ZoneWithoutTerminal { level, record } => write!(
+                f,
+                "the {level} zone at bag record {record} lacks its closing generator"
+            ),
+            Self::EmptyGlobalZone { level, record } => {
+                write!(f, "the {level} global zone at bag record {record} is empty")
+            }
+            Self::GeneratorAfterTerminal { level, record } => write!(
+                f,
+                "{level} generator record {record} follows the zone's closing generator"
+            ),
+            Self::MisplacedRange { level, record } => write!(
+                f,
+                "{level} generator record {record} is a range out of its place"
+            ),
+            Self::RepeatedGenerator { level, record } => write!(
+                f,
+                "{level} generator record {record} is replaced by a later one"
+            ),
+            Self::UnknownGenerator { level, record } => write!(
+                f,
+                "{level} generator record {record} has an unknown or unused operator"
+            ),
+            Self::WrongLevelGenerator { level, record } => write!(
+                f,
+                "{level} generator record {record} may not appear in that zone"
+            ),
+            Self::IllegalAmount { level, record } => {
+                write!(f, "{level} generator record {record} has an illegal amount")
+            }
+            Self::UnknownSource { level, record } => {
+                write!(f, "{level} modulator record {record} has an unknown source")
+            }
+            Self::UnknownTransform { level, record } => write!(
+                f,
+                "{level} modulator record {record} has an unknown transform"
+            ),
+            Self::UnknownDestination { level, record } => write!(
+                f,
+                "{level} modulator record {record} has an unknown destination"
+            ),
+            Self::RepeatedModulator { level, record } => write!(
+                f,
+                "{level} modulator record {record} is replaced by a later one"
+            ),
+            Self::LinkedAmountSource { level, record } => write!(
+                f,
+                "{level} modulator record {record} has a link as its amount source"
+            ),
+            Self::DanglingLink { level, record } => write!(
+                f,
+                "{level} modulator record {record} links to no modulator that takes a link"
+            ),
+            Self::CircularLink { level, record } => write!(
+                f,
+                "{level} modulator record {record} is part of a circle of links"
+            ),
+            Self::UnlinkedSource { level, record } => write!(
+                f,
+                "nothing links to {level} modulator record {record}, whose source is a link"
+            ),
+            Self::SampleType { record } => {
+                write!(f, "shdr record {record} has an undefined sample type")
+            }
+            Self::SampleLink { record } => write!(
+                f,
+                "shdr record {record} links to no partner and reads as mono"
+            ),
+            Self::SampleBounds { record } => write!(
+                f,
+                "shdr record {record} has points outside the sample data or out of order"
+            ),
+            Self::SampleRate { record } => {
+                write!(f, "shdr record {record} has a rate of 0, read as 400 Hz")
+            }
+            Self::OriginalKey { record } => write!(
+                f,
+                "shdr record {record} has an illegal original key, read as 60"
+            ),
+        }
+    }
 }
 
 /// The chunks in file order, the major key of [`Log`].

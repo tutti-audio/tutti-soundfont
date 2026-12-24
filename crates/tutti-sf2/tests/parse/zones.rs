@@ -72,7 +72,11 @@ fn a_preset_with_no_zone_is_ignored() {
     );
     let (sf2, what) = one_ignored(&bank);
     assert_eq!(what, Ignored::ZonelessPreset { record: 0 });
-    let names: Vec<_> = sf2.presets().iter().map(|p| p.name.as_bytes()).collect();
+    let names: Vec<_> = sf2
+        .presets()
+        .iter()
+        .map(|p| p.name.as_text().to_bytes())
+        .collect();
     assert_eq!(names, [b"preset"]);
 }
 
@@ -86,7 +90,10 @@ fn an_instrument_with_no_zone_keeps_its_place() {
     assert_eq!(what, Ignored::ZonelessInstrument { record: 0 });
     assert_eq!(sf2.instruments()[0].zones, []);
     let index = sf2.presets()[0].zones[0].instrument.get();
-    assert_eq!(sf2.instruments()[index].name.as_bytes(), b"instrument");
+    assert_eq!(
+        sf2.instruments()[index].name.as_text().to_bytes(),
+        b"instrument"
+    );
 }
 
 /// Spec: sf2/7.2#4, sf2/7.2#5, sf2/7.2#6, sf2/7.2#7

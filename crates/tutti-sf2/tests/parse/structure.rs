@@ -1,7 +1,7 @@
 //! What refuses a file, and the container it is in.
 
 use crate::{read, refused};
-use tutti_sf2::{ChunkId, ParseError, Version, parse};
+use tutti_sf2::{ChunkId, ParseError, Text, Version, parse};
 use tutti_sf2_testing::{Bank, Chunk, instrument, sample, version, zone};
 
 const fn id(id: &[u8; 4]) -> ChunkId {
@@ -54,8 +54,8 @@ fn an_odd_chunk_takes_a_pad_byte() {
     bank.info[2].1 = b"seven!\0".to_vec();
     bank.info.push((*b"ICMT", b"after\0".to_vec()));
     let sf2 = read(&bank);
-    assert_eq!(sf2.info().name, Some(&b"seven!"[..]));
-    assert_eq!(sf2.info().comments, Some(&b"after"[..]));
+    assert_eq!(sf2.info().name.map(Text::to_bytes), Some(&b"seven!"[..]));
+    assert_eq!(sf2.info().comments.map(Text::to_bytes), Some(&b"after"[..]));
     assert_eq!(sf2.ignored(), []);
 }
 

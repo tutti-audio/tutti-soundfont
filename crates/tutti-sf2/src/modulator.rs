@@ -164,6 +164,12 @@ impl ModulatorIndex {
     }
 }
 
+impl From<ModulatorIndex> for usize {
+    fn from(index: ModulatorIndex) -> Self {
+        index.get()
+    }
+}
+
 /// Where a modulator's output goes (§7.4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Destination {

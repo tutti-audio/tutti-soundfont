@@ -1,7 +1,7 @@
 //! The INFO list and the sample data.
 
 use crate::{one_ignored, read};
-use tutti_sf2::{ChunkId, Ignored, LowBytesFault, Version};
+use tutti_sf2::{ChunkId, Ignored, LowBytesFault, Text, Version};
 use tutti_sf2_testing::{Bank, version};
 
 /// The default bank with the INFO sub-chunk `id` holding `data`, or without it.
@@ -12,6 +12,11 @@ fn with_info(id: &[u8; 4], data: Option<&[u8]>) -> Bank {
         bank.info.push((*id, data.to_vec()));
     }
     bank
+}
+
+fn rom_of<'a>(sf2: &tutti_sf2::Sf2<'a>) -> Option<(&'a [u8], Version)> {
+    let rom = sf2.info().rom?;
+    Some((rom.0.to_bytes(), rom.1))
 }
 
 fn string(id: &[u8; 4]) -> Ignored {
@@ -40,7 +45,7 @@ fn an_unknown_info_chunk_and_a_second_copy_are_ignored() {
         bank.info.push((id, data.to_vec()));
         let (sf2, what) = one_ignored(&bank);
         assert_eq!(what, Ignored::InfoChunk { chunk: ChunkId(id) });
-        assert_eq!(sf2.info().name, Some(&b"test"[..]));
+        assert_eq!(sf2.info().name.map(Text::to_bytes), Some(&b"test"[..]));
     }
 }
 
@@ -49,17 +54,17 @@ fn an_unknown_info_chunk_and_a_second_copy_are_ignored() {
 fn an_unusable_isng_reads_as_emu8000() {
     let (sf2, what) = one_ignored(&with_info(b"isng", None));
     assert_eq!(what, missing(b"isng"));
-    assert_eq!(sf2.info().engine, b"EMU8000");
+    assert_eq!(sf2.info().engine.to_bytes(), b"EMU8000");
     let (sf2, what) = one_ignored(&with_info(b"isng", Some(b"E-mu 10K1")));
     assert_eq!(what, string(b"isng"));
-    assert_eq!(sf2.info().engine, b"EMU8000");
+    assert_eq!(sf2.info().engine.to_bytes(), b"EMU8000");
 }
 
 /// Spec: sf2/5.2#2
 #[test]
 fn a_terminated_engine_name_is_kept_as_written() {
     let sf2 = read(&with_info(b"isng", Some(b"emu8000\0")));
-    assert_eq!(sf2.info().engine, b"emu8000");
+    assert_eq!(sf2.info().engine.to_bytes(), b"emu8000");
 }
 
 /// Spec: sf2/5.3#1
@@ -86,7 +91,7 @@ fn the_optional_strings_are_terminated_ascii_or_ignored() {
             (b"ISFT", info.tools),
         ];
         let field = fields.iter().find(|(other, _)| *other == id).unwrap().1;
-        (field, sf2.ignored().to_vec())
+        (field.map(Text::to_bytes), sf2.ignored().to_vec())
     };
     for id in [b"ICRD", b"IENG", b"IPRD", b"ICOP", b"ICMT", b"ISFT"] {
         assert_eq!(read_as(id, b"May\0"), (Some(&b"May"[..]), vec![]));
@@ -129,7 +134,7 @@ fn a_rom_is_named_by_both_chunks_or_not_at_all() {
             minor: 36,
         },
     );
-    assert_eq!((sf2.info().rom, sf2.ignored()), (Some(both), &[][..]));
+    assert_eq!((rom_of(&sf2), sf2.ignored()), (Some(both), &[][..]));
     for (irom, iver, at_fault) in [
         (Some(&b"1MGM"[..]), Some(&revision[..]), b"irom"),
         (Some(b"1MGM\0\0"), Some(b"\x01\0"), b"iver"),
@@ -137,7 +142,7 @@ fn a_rom_is_named_by_both_chunks_or_not_at_all() {
         (None, Some(&revision[..]), b"irom"),
     ] {
         let (sf2, what) = one_ignored(&bank(irom, iver));
-        assert_eq!((sf2.info().rom, what), (None, rom(at_fault)));
+        assert_eq!((rom_of(&sf2), what), (None, rom(at_fault)));
     }
 }
 

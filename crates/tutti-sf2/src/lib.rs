@@ -53,13 +53,14 @@ mod records;
 mod riff;
 mod sample;
 mod sample_data;
+mod text;
 mod zone;
 
 pub use bank::{Sf2, parse};
 pub use error::{ChunkId, ParseError};
 pub use generator::{
     ExclusiveClass, KeyRange, SampleGenerators, SampleMode, ValueGenerator, ValueGenerators,
-    VelocityRange,
+    ValueGeneratorsIter, VelocityRange, ZoneRange,
 };
 pub use ignored::{Ignored, Level, LowBytesFault};
 pub use info::{Info, Version};
@@ -69,6 +70,7 @@ pub use modulator::{
 };
 pub use sample::{Name, SampleChannel, SampleHeader, SampleKind};
 pub use sample_data::SampleData;
+pub use text::Text;
 pub use zone::{
     Instrument, InstrumentGlobal, InstrumentIndex, InstrumentZone, Preset, PresetGlobal,
     PresetZone, SampleIndex,

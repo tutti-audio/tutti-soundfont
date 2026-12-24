@@ -18,36 +18,50 @@ const KEY_RANGE: u16 = 43;
 const VELOCITY_RANGE: u16 = 44;
 const SAMPLE_ID: u16 = 53;
 
-macro_rules! index {
-    ($(#[$doc:meta])* $name:ident) => {
-        $(#[$doc])*
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-        pub struct $name(u16);
+/// The index of an instrument in [`Sf2::instruments`](crate::Sf2::instruments). Only
+/// [`parse`](crate::parse) makes one, so it is in that list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct InstrumentIndex(u16);
 
-        impl $name {
-            pub(crate) fn new(index: u16) -> Self {
-                Self(index)
-            }
+impl InstrumentIndex {
+    pub(crate) fn new(index: u16) -> Self {
+        Self(index)
+    }
 
-            /// The position in the bank's list.
-            #[must_use]
-            pub fn get(self) -> usize {
-                usize::from(self.0)
-            }
-        }
-    };
+    /// The position in the bank's list.
+    #[must_use]
+    pub fn get(self) -> usize {
+        usize::from(self.0)
+    }
 }
 
-index! {
-    /// The index of an instrument in [`Sf2::instruments`](crate::Sf2::instruments). Only
-    /// [`parse`](crate::parse) makes one, so it is in that list.
-    InstrumentIndex
+impl From<InstrumentIndex> for usize {
+    fn from(index: InstrumentIndex) -> Self {
+        index.get()
+    }
 }
 
-index! {
-    /// The index of a header in [`Sf2::samples`](crate::Sf2::samples). Only
-    /// [`parse`](crate::parse) makes one, so it is in that list.
-    SampleIndex
+/// The index of a header in [`Sf2::samples`](crate::Sf2::samples). Only
+/// [`parse`](crate::parse) makes one, so it is in that list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SampleIndex(u16);
+
+impl SampleIndex {
+    pub(crate) fn new(index: u16) -> Self {
+        Self(index)
+    }
+
+    /// The position in the bank's list.
+    #[must_use]
+    pub fn get(self) -> usize {
+        usize::from(self.0)
+    }
+}
+
+impl From<SampleIndex> for usize {
+    fn from(index: SampleIndex) -> Self {
+        index.get()
+    }
 }
 
 /// A preset (`sfPresetHeader`, §7.2).

@@ -5,9 +5,10 @@ use crate::ignored::{Ignored, Log};
 use crate::info::{self, Info};
 use crate::sample::{self, SampleHeader};
 use crate::sample_data::{self, SampleData};
-use crate::zone::{self, Instrument, Preset};
+use crate::zone::{self, Instrument, InstrumentIndex, Preset, SampleIndex};
 use crate::{records, riff};
 use alloc::vec::Vec;
+use core::ops::Index;
 
 /// A bank read from a file. Its records are owned; its sample data and INFO strings borrow from
 /// the file's bytes.
@@ -56,6 +57,35 @@ impl<'a> Sf2<'a> {
     #[must_use]
     pub fn ignored(&self) -> &[Ignored] {
         &self.ignored
+    }
+}
+
+/// The instrument a [`PresetZone`](crate::PresetZone) names.
+///
+/// # Panics
+///
+/// As a slice does, when the index is past the list: it was taken from another bank. An index
+/// of another bank that is within the list answers this bank's instrument at that position.
+impl Index<InstrumentIndex> for Sf2<'_> {
+    type Output = Instrument;
+
+    fn index(&self, index: InstrumentIndex) -> &Instrument {
+        &self.instruments[index.get()]
+    }
+}
+
+/// The sample header an [`InstrumentZone`](crate::InstrumentZone) or a
+/// [`SampleChannel`](crate::SampleChannel) names.
+///
+/// # Panics
+///
+/// As a slice does, when the index is past the list: it was taken from another bank. An index
+/// of another bank that is within the list answers this bank's header at that position.
+impl Index<SampleIndex> for Sf2<'_> {
+    type Output = SampleHeader;
+
+    fn index(&self, index: SampleIndex) -> &SampleHeader {
+        &self.samples[index.get()]
     }
 }
 

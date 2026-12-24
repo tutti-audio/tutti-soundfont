@@ -51,7 +51,7 @@ fn a_header_states_points_rate_key_and_correction() {
         ..Sample::default()
     }]));
     let header = sf2.samples()[0];
-    assert_eq!(header.name.as_bytes(), b"twenty characters ok");
+    assert_eq!(header.name.as_text().to_bytes(), b"twenty characters ok");
     let points = [header.start, header.end, header.loop_start, header.loop_end];
     assert_eq!(points, [1, 47, 9, 41]);
     assert_eq!(header.rate, SampleRate::from_hz(96_000).unwrap());

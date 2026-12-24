@@ -3,6 +3,7 @@
 use crate::error::ParseError;
 use crate::ignored::{Ignored, Log, Place};
 use crate::records::SampleRecord;
+use crate::text::Text;
 use crate::zone::SampleIndex;
 use alloc::vec::Vec;
 use core::fmt;
@@ -33,16 +34,16 @@ impl Name {
         Self(bytes)
     }
 
-    /// The bytes up to the first zero byte, or all 20.
+    /// The name's bytes before the first zero byte, or all 20.
     #[must_use]
-    pub fn as_bytes(&self) -> &[u8] {
-        self.0.split(|&b| b == 0).next().unwrap_or_default()
+    pub fn as_text(&self) -> Text<'_> {
+        Text::until_zero(&self.0)
     }
 }
 
 impl fmt::Debug for Name {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Name(\"{}\")", self.as_bytes().escape_ascii())
+        f.debug_tuple("Name").field(&self.as_text()).finish()
     }
 }
 

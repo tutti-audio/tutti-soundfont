@@ -3,6 +3,7 @@
 use crate::error::{ChunkId, ParseError};
 use crate::ignored::{Ignored, Log, Place};
 use crate::riff;
+use crate::text::Text;
 
 /// The engine assumed when `isng` is unusable (§5.2).
 const DEFAULT_ENGINE: &[u8] = b"EMU8000";
@@ -22,7 +23,7 @@ pub struct Version {
     pub minor: u16,
 }
 
-/// The INFO list of a bank (§5). A string is its bytes up to the first zero byte.
+/// The INFO list of a bank (§5). A string is a [`Text`]: its bytes up to the first zero byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Info<'a> {
@@ -35,24 +36,24 @@ pub struct Info<'a> {
     /// specification names no other engine, and which ones are known depends on the synthesizer, so a
     /// terminated name is given here as written, and the synthesizer assumes `EMU8000` for one
     /// it does not know. Names are case-sensitive.
-    pub engine: &'a [u8],
+    pub engine: Text<'a>,
     /// `INAM`: the name of the bank.
-    pub name: Option<&'a [u8]>,
+    pub name: Option<Text<'a>>,
     /// `irom` and `iver`: the ROM that the bank's ROM samples are in, and its revision, when
     /// both are usable (§5.4, §5.5).
-    pub rom: Option<(&'a [u8], Version)>,
+    pub rom: Option<(Text<'a>, Version)>,
     /// `ICRD`: the date of creation.
-    pub date: Option<&'a [u8]>,
+    pub date: Option<Text<'a>>,
     /// `IENG`: the sound designers and engineers.
-    pub engineers: Option<&'a [u8]>,
+    pub engineers: Option<Text<'a>>,
     /// `IPRD`: the product the bank is for.
-    pub product: Option<&'a [u8]>,
+    pub product: Option<Text<'a>>,
     /// `ICOP`: the copyright message.
-    pub copyright: Option<&'a [u8]>,
+    pub copyright: Option<Text<'a>>,
     /// `ICMT`: comments.
-    pub comments: Option<&'a [u8]>,
+    pub comments: Option<Text<'a>>,
     /// `ISFT`: the tools that made and last changed the bank.
-    pub tools: Option<&'a [u8]>,
+    pub tools: Option<Text<'a>>,
 }
 
 /// What [`read`] answers beside the model: a ROM sample needs `irom` alone to be legal (§7.10).
@@ -91,11 +92,11 @@ fn version(data: &[u8]) -> Option<Version> {
 }
 
 /// The string in `data`, if its last byte is zero and it is no longer than `limit`.
-fn terminated(data: &[u8], limit: usize) -> Option<&[u8]> {
+fn terminated(data: &[u8], limit: usize) -> Option<Text<'_>> {
     if data.len() > limit || data.last() != Some(&0) {
         return None;
     }
-    data.split(|&b| b == 0).next()
+    Some(Text::until_zero(data))
 }
 
 pub(crate) fn read<'a>(list: &'a [u8], log: &mut Log) -> Result<Read<'a>, ParseError> {
@@ -117,7 +118,7 @@ pub(crate) fn read<'a>(list: &'a [u8], log: &mut Log) -> Result<Read<'a>, ParseE
 
     let mut string = |id: usize, limit: usize, ascii: bool| {
         let (at, data) = found[id]?;
-        let string = terminated(data, limit).filter(|s| !ascii || s.is_ascii());
+        let string = terminated(data, limit).filter(|s| !ascii || s.to_bytes().is_ascii());
         if string.is_none() {
             log.push(Place::Info, at, Ignored::InfoString { chunk: name(id) });
         }
@@ -154,7 +155,7 @@ pub(crate) fn read<'a>(list: &'a [u8], log: &mut Log) -> Result<Read<'a>, ParseE
         has_irom: irom.is_some(),
         info: Info {
             version: version_tag,
-            engine: engine.unwrap_or(DEFAULT_ENGINE),
+            engine: engine.unwrap_or(Text::until_zero(DEFAULT_ENGINE)),
             name: bank_name,
             rom: irom.zip(iver),
             date,
