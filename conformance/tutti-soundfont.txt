@@ -29,7 +29,7 @@ sf2/10.5#10 | synth | required | §10.5 | covered | an address offset past the s
 
 # Note substitution and exclusive class
 sf2/8.1#23 | synth | required | §8.1.2 gen 46, 47 | covered | keynum and velocity replace the note's in every computation |
-sf2/8.1#24 | synth | required | §8.1.2 gen 57 | missing | a note of an exclusive class rapidly ends the preset's other notes of that class | a voice is damped and a region says its class; ending the others is the host\'s
+sf2/8.1#24 | synth | required | §8.1.2 gen 57 | na-other-side | a note of an exclusive class rapidly ends the preset's other notes of that class | §8.1.2 gen 57 is on the set of sounding notes, which a host keeps, and this crate is one voice: it damps and a region says its class. tutti-nodes, tutti-midi-nodes-soundfont, tests it: a_note_of_an_exclusive_class_ends_the_other_note_of_it
 sf2/8.1#25 | synth | required | §8.1.2 gen 21, 23, 25-27, 33-35 | covered | a delay, hold or attack of -32768 takes no time |
 
 # Modulators
