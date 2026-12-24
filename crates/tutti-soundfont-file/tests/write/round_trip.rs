@@ -8,8 +8,8 @@ use tutti_soundfont_file::{
     Bank, Change, Content, Controller, Curve, Destination, Direction, ExclusiveClass, InfoText,
     Instrument, InstrumentGlobal, InstrumentZone, KeyRange, Modulator, ModulatorIndex, Name, Pcm,
     PcmSpan, Points, Polarity, Preset, PresetGlobal, PresetZone, RomSpan, Sample, SampleGenerators,
-    SampleIndex, SampleMode, Source, SourceController, Transform, ValueGenerator, ValueGenerators,
-    VelocityRange, Version, parse,
+    SampleHz, SampleIndex, SampleMode, Source, SourceController, Transform, ValueGenerator,
+    ValueGenerators, VelocityRange, Version, parse,
 };
 use tutti_soundfont_file_testing as testing;
 
@@ -221,7 +221,7 @@ impl Random {
         Sample {
             name: self.name(),
             content,
-            rate: (1 + self.below(96_000) as u32).try_into().expect("a rate"),
+            rate: SampleHz::new(400 + self.below(49_601) as u32).expect("a rate"),
             original_key: self.maybe(Self::key),
             correction: self.next() as i8,
         }

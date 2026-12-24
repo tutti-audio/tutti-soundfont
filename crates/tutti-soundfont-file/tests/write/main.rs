@@ -9,7 +9,7 @@ mod std_io;
 
 use tutti_soundfont_file::{
     Bank, Content, InfoText, Instrument, InstrumentIndex, InstrumentZone, Name, Pcm, Preset,
-    PresetIndex, PresetZone, Sample, SampleIndex, SampleMode,
+    PresetIndex, PresetZone, Sample, SampleHz, SampleIndex, SampleMode,
 };
 
 fn name(text: &str) -> Name {
@@ -30,7 +30,7 @@ fn holding(content: Content) -> Sample {
     Sample {
         name: name("sample"),
         content,
-        rate: 44_100.try_into().expect("a rate"),
+        rate: SampleHz::new(44_100).expect("a rate"),
         original_key: None,
         correction: 0,
     }

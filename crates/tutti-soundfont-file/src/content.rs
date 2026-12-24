@@ -5,10 +5,10 @@ use crate::sample::{Name, PcmSpan};
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
-use core::num::NonZeroU32;
 use core::ops::Range;
 use tutti_buffers::I24;
 use tutti_midi1::channel_voice::NoteNumber;
+use tutti_units::Unit;
 
 /// The fewest points of a sample (§7.10).
 const LEAST_POINTS: i64 = 48;
@@ -50,6 +50,9 @@ pub enum SampleFault {
     /// A ROM sample of a bank that cannot say which ROM (§5.4, §5.5).
     #[error("a ROM sample needs irom and iver")]
     NoRom,
+    /// A rate under 400 Hz or over 50,000 Hz (§7.10).
+    #[error("the sample rate is outside 400 to 50,000 Hz")]
+    Rate,
 }
 
 /// Whether a sample of `length` points may loop from `start` to `end`, counted from its first
@@ -385,6 +388,18 @@ impl RomSpan {
     }
 }
 
+/// A sample rate a bank holds, in hertz: 400 to 50,000, the span §7.10 has a file keep to.
+///
+/// ```
+/// use tutti_soundfont_file::SampleHz;
+///
+/// assert_eq!(SampleHz::new(44_100).map(SampleHz::get), Some(44_100));
+/// assert_eq!(SampleHz::new(96_000), None);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Unit)]
+#[unit(range(min = 400, max = 50_000))]
+pub struct SampleHz(u32);
+
 /// Where a sample's points are.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Content {
@@ -402,8 +417,8 @@ pub struct Sample {
     pub name: Name,
     /// The points, or where they are.
     pub content: Content,
-    /// The rate the points were taken at, in hertz. 0 is illegal (§7.10).
-    pub rate: NonZeroU32,
+    /// The rate the points were taken at.
+    pub rate: SampleHz,
     /// The key the sample sounds at its own pitch, or `None` for an unpitched sound, written as
     /// 255 (§7.10).
     pub original_key: Option<NoteNumber>,

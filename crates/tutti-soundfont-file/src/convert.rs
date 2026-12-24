@@ -3,7 +3,7 @@
 use crate::bank::Sf2;
 use crate::bank_info::BankInfo;
 use crate::content::{
-    Block, Content, Pcm, Points, RomSpan, Sample, SampleFault, check_length, check_loop,
+    Block, Content, Pcm, Points, RomSpan, Sample, SampleFault, SampleHz, check_length, check_loop,
 };
 use crate::error::ChunkId;
 use crate::generator::SampleGenerators;
@@ -14,7 +14,6 @@ use crate::sample::{Name, PcmSpan, SampleChannel, SampleHeader, SampleSource};
 use crate::text::{InfoText, Text};
 use crate::zone::{Instrument, InstrumentZone};
 use alloc::vec::Vec;
-use core::num::NonZeroU32;
 use core::ops::Range;
 use tutti_midi1::channel_voice::NoteNumber;
 
@@ -154,7 +153,7 @@ enum Kept {
 struct Header {
     name: Name,
     kept: Kept,
-    rate: NonZeroU32,
+    rate: SampleHz,
     original_key: Option<NoteNumber>,
     correction: i8,
     channel: SampleChannel,
@@ -192,7 +191,7 @@ fn header(sf2: &Sf2<'_>, header: &SampleHeader, has_rom: bool) -> Result<Header,
         pcm(sf2, span)?
     };
     // Both are whole numbers: the header states a 32-bit rate and a signed byte of cents.
-    let rate = NonZeroU32::new(header.rate.get() as u32).ok_or(SampleFault::Bounds)?;
+    let rate = SampleHz::new(header.rate.get() as u32).ok_or(SampleFault::Rate)?;
     Ok(Header {
         name: header.name,
         kept,
@@ -421,7 +420,8 @@ impl Bank {
     /// `name` names the bank when the file has no `INAM` that may be written (§5.3): the
     /// library makes up none.
     ///
-    /// Nothing is repaired. A sample that a [`Bank`] does not hold (§7.10's minimum lengths,
+    /// Nothing is repaired. A sample that a [`Bank`] does not hold (§7.10's minimum lengths and
+    /// span of rates,
     /// points outside the data, a compressed sample, which this crate does not write) is left
     /// out with the zones that name it, and what that empties is left out too. Two things are
     /// changed rather than left out, and listed: a link to a sample that is gone, and the points

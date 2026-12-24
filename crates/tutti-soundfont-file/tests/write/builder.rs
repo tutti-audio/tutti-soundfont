@@ -8,8 +8,8 @@ use tutti_soundfont_file::{
     Bank, BankError, BankInfo, Content, Controller, Curve, Destination, Direction, Ignored,
     InfoText, InstrumentGlobal, InstrumentIndex, Level, Modulator, ModulatorIndex, Name, Pcm,
     PcmSpan, Points, Polarity, Preset, PresetGlobal, RomSpan, SampleChannel, SampleFault,
-    SampleGenerators, SampleMode, Source, TextError, Transform, ValueGenerator, ValueGenerators,
-    Version,
+    SampleGenerators, SampleHz, SampleMode, Source, TextError, Transform, ValueGenerator,
+    ValueGenerators, Version,
 };
 
 fn short(pcm: &Pcm) -> Vec<i16> {
@@ -499,4 +499,13 @@ pub(crate) fn modulator_to(number: usize) -> Modulator {
         Controller::NoteOnVelocity,
         Destination::Generator(ValueGenerator::ALL[number]),
     )
+}
+
+/// Spec: sf2/7.10#14
+#[test]
+fn a_rate_lies_between_400_and_50_000_hz() {
+    assert_eq!(SampleHz::new(399), None);
+    assert_eq!(SampleHz::new(400).map(SampleHz::get), Some(400));
+    assert_eq!(SampleHz::new(50_000).map(SampleHz::get), Some(50_000));
+    assert_eq!(SampleHz::new(50_001), None);
 }

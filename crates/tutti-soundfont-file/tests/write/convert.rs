@@ -352,3 +352,20 @@ fn ranges_apart_are_kept_apart() {
     assert_eq!(bank.stored_points(), 200);
     assert_eq!(pcm(&bank, 1).points(), Points::Short((300..400).collect()));
 }
+
+/// Spec: sf2/7.10#14
+#[test]
+fn a_sample_at_a_rate_no_bank_holds_is_left_out() {
+    for (rate, kept) in [(399, false), (400, true), (50_000, true), (96_000, false)] {
+        let (bank, changes) = convert(&two(Sample {
+            rate,
+            ..Sample::default()
+        }));
+        let fault = Change::Sample {
+            sample: 1,
+            fault: SampleFault::Rate,
+        };
+        assert_eq!(changes.contains(&fault), !kept, "{rate}");
+        assert_eq!(bank.samples().count(), if kept { 2 } else { 1 }, "{rate}");
+    }
+}

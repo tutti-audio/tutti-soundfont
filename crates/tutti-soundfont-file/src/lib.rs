@@ -46,8 +46,8 @@
 //! identification of §5.4 and §5.5. Where it words one as advice, the items say what is done:
 //! [`Pcm::looped`] (matching points around a loop), [`InfoText::date`] and [`InfoText::tools`].
 //! Two names, or two presets with one bank and number, are accepted, as a bank that was read
-//! may have them (§7.2); so is a rate outside 400 to 50,000 Hz (§7.10), and an instrument that
-//! can sound a stereo pair twice at once (§7.10).
+//! may have them (§7.2); so is an instrument that can sound a stereo pair twice at once
+//! (§7.10). A rate is a [`SampleHz`], in the span §7.10 has a file keep to.
 //!
 //! # What the model holds
 //!
@@ -104,7 +104,7 @@ mod zone;
 
 pub use bank::{Sf2, parse};
 pub use bank_info::BankInfo;
-pub use content::{Content, Pcm, Points, RomSpan, Sample, SampleFault};
+pub use content::{Content, Pcm, Points, RomSpan, Sample, SampleFault, SampleHz};
 pub use convert::Change;
 pub use error::{ChunkId, ParseError};
 pub use generator::{
