@@ -21,10 +21,16 @@ fn fixed_point(bank: &Bank) -> Bank {
     let read = parse(&first).expect("a written file is read");
     assert_eq!(read.ignored(), []);
     let (again, changes) = Bank::from_sf2(&read, text("fallback"));
-    // A bank may move a zone's start or end outside its sample: that is listed, and kept.
+    // A bank may move a zone's start or end outside its sample, or have a sample at a rate
+    // some hardware cannot reproduce: each is listed, and kept.
     let other: Vec<_> = changes
         .iter()
-        .filter(|change| !matches!(change, Change::OffsetOutside { .. }))
+        .filter(|change| {
+            !matches!(
+                change,
+                Change::OffsetOutside { .. } | Change::ImpracticalRate { .. }
+            )
+        })
         .collect();
     assert!(other.is_empty(), "{other:?}");
     assert!(
@@ -235,7 +241,7 @@ impl Random {
         Sample {
             name: self.name(),
             content,
-            rate: SampleHz::new(400 + self.below(49_601) as u32).expect("a rate"),
+            rate: SampleHz::new(1 + self.below(200_000) as u32).expect("a rate"),
             original_key: self.maybe(Self::key),
             correction: self.next() as i8,
         }

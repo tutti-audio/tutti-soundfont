@@ -2,7 +2,7 @@
 
 use crate::text;
 use tutti_soundfont_file::{
-    Bank, BankError, Change, ChunkId, Content, EncodeError, Pcm, Points, SampleChannel,
+    Bank, BankError, Change, ChunkId, Content, EncodeError, Ignored, Pcm, Points, SampleChannel,
     SampleFault, SampleSource, Sf2, parse,
 };
 use tutti_soundfont_file_testing::{
@@ -548,19 +548,53 @@ fn each_sample_views_its_own_points_of_a_shared_copy() {
 
 /// Spec: sf2/7.10#14
 #[test]
-fn a_sample_at_a_rate_no_bank_holds_is_left_out() {
-    for (rate, kept) in [(399, false), (400, true), (50_000, true), (96_000, false)] {
+fn a_sample_at_an_impractical_rate_is_kept_listed_and_written_as_it_is() {
+    for (rate, listed) in [
+        (1, true),
+        (399, true),
+        (400, false),
+        (50_000, false),
+        (50_001, true),
+        (96_000, true),
+        (u32::MAX, true),
+    ] {
         let (bank, changes) = convert(&two(Sample {
+            name: "second",
             rate,
             ..Sample::default()
         }));
-        let fault = Change::Sample {
-            sample: 1,
-            fault: SampleFault::Rate,
+        let impractical = Change::ImpracticalRate { sample: 1 };
+        let expected = if listed {
+            vec![impractical]
+        } else {
+            Vec::new()
         };
-        assert_eq!(changes.contains(&fault), !kept, "{rate}");
-        assert_eq!(bank.samples().count(), if kept { 2 } else { 1 }, "{rate}");
+        assert_eq!(changes, expected, "{rate}");
+        assert_eq!(bank.samples().count(), 2, "{rate}");
+        let (bytes, written) = bank.to_vec().expect("written");
+        assert_eq!(written, [], "{rate}");
+        let sf2 = parse(&bytes).expect("read again");
+        assert_eq!(sf2.samples()[1].rate.get(), f64::from(rate));
     }
+}
+
+/// A stated 0 is illegal, and 400 Hz is the nearest rate §7.10 names.
+#[test]
+fn a_rate_of_0_is_read_as_400_and_listed() {
+    let (bank, changes) = convert(&two(Sample {
+        name: "second",
+        rate: 0,
+        ..Sample::default()
+    }));
+    assert!(
+        matches!(
+            changes[..],
+            [Change::Ignored(Ignored::SampleRate { record: 1 })]
+        ),
+        "{changes:?}"
+    );
+    let (_, second) = bank.samples().nth(1).expect("kept");
+    assert_eq!(second.rate.get(), 400);
 }
 
 #[test]

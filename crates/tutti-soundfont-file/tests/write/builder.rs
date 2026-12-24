@@ -500,11 +500,10 @@ pub(crate) fn modulator_to(number: usize) -> Modulator {
     )
 }
 
-/// Spec: sf2/7.10#14
 #[test]
-fn a_rate_lies_between_400_and_50_000_hz() {
-    assert_eq!(SampleHz::new(399), None);
-    assert_eq!(SampleHz::new(400).map(SampleHz::get), Some(400));
-    assert_eq!(SampleHz::new(50_000).map(SampleHz::get), Some(50_000));
-    assert_eq!(SampleHz::new(50_001), None);
+fn a_rate_is_any_but_0() {
+    assert_eq!(SampleHz::new(0), None);
+    for rate in [1, 399, 50_001, u32::MAX] {
+        assert_eq!(SampleHz::new(rate).map(SampleHz::get), Some(rate));
+    }
 }

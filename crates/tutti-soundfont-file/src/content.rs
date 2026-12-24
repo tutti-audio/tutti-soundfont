@@ -56,9 +56,6 @@ pub enum SampleFault {
     /// A ROM sample of a bank that cannot say which ROM (§5.4, §5.5).
     #[error("a ROM sample needs irom and iver")]
     NoRom,
-    /// A rate under 400 Hz or over 50,000 Hz (§7.10).
-    #[error("the sample rate is outside 400 to 50,000 Hz")]
-    Rate,
 }
 
 /// Whether a sample of `length` points may loop from `start` to `end`, counted from its first
@@ -418,16 +415,21 @@ impl RomSpan {
     }
 }
 
-/// A sample rate a bank holds, in hertz: 400 to 50,000, the span §7.10 has a file keep to.
+/// A sample rate, in hertz: any but 0, which §7.10 makes illegal.
+///
+/// §7.10 advises against a rate under 400 Hz or over 50,000 Hz, which some hardware cannot
+/// reproduce. That is advice about hardware: such a rate is kept and written as it is, and one
+/// that was read is listed as [`Change::ImpracticalRate`](crate::Change::ImpracticalRate).
 ///
 /// ```
 /// use tutti_soundfont_file::SampleHz;
 ///
 /// assert_eq!(SampleHz::new(44_100).map(SampleHz::get), Some(44_100));
-/// assert_eq!(SampleHz::new(96_000), None);
+/// assert_eq!(SampleHz::new(96_000).map(SampleHz::get), Some(96_000));
+/// assert_eq!(SampleHz::new(0), None);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Unit)]
-#[unit(range(min = 400, max = 50_000))]
+#[unit(range(min = 1, max = 4_294_967_295))]
 pub struct SampleHz(u32);
 
 /// Where a sample's points are.

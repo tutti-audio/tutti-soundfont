@@ -176,3 +176,15 @@ fn the_step_across_a_loop_is_bounded_at_the_default_quality() {
     }
     assert!(worst_at_lowest > 1.0, "{worst_at_lowest}");
 }
+
+/// Spec: sf2/7.10#14
+#[test]
+fn a_sample_at_any_rate_is_compressed() {
+    let pcm = Pcm::new(tone(600, 441.0, 1)).expect("a sample");
+    for rate in [1, 399, 96_000, u32::MAX] {
+        let rate = SampleHz::new(rate).expect("a rate");
+        let stream = pcm.compress(rate, Quality::default());
+        assert_eq!(stream.length(), 600);
+        assert_eq!(decode(stream.bytes()).len(), 600);
+    }
+}

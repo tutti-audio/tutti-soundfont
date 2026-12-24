@@ -89,6 +89,12 @@ pub enum Change {
         /// The number written.
         number: u16,
     },
+    /// A sample is kept as read, at a rate under 400 Hz or over 50,000 Hz, which §7.10 advises
+    /// against for what some hardware cannot reproduce. It is written as it is.
+    ImpracticalRate {
+        /// Its position.
+        sample: usize,
+    },
     /// A sample is left out, and every zone that names it.
     Sample {
         /// Its position.
@@ -269,8 +275,9 @@ fn header(sf2: &Sf2<'_>, header: &SampleHeader, has_rom: bool) -> Result<Header,
         }
         SampleSource::Pcm(span) => pcm(sf2, span)?,
     };
-    // Both are whole numbers: the header states a 32-bit rate and a signed byte of cents.
-    let rate = SampleHz::new(header.rate.get() as u32).ok_or(SampleFault::Rate)?;
+    // Both are whole numbers: the header states a 32-bit rate, which the reader has made
+    // nonzero, and a signed byte of cents.
+    let rate = SampleHz::new(header.rate.get() as u32).expect("a parsed rate is not 0");
     Ok(Header {
         name: header.name,
         kept,
@@ -414,9 +421,15 @@ fn relink(samples: &mut [Option<Slot>], changes: &mut Vec<Change>) {
     }
 }
 
-/// Lists each sample that breaks a minimum.
-fn minimums(bank: &Bank, changes: &mut Vec<Change>) {
+/// The rates §7.10 names as those any hardware reproduces.
+const PRACTICAL: core::ops::RangeInclusive<u32> = 400..=50_000;
+
+/// Lists each sample that breaks a minimum, and each at an impractical rate.
+fn faults(bank: &Bank, changes: &mut Vec<Change>) {
     for (at, sample) in bank.samples() {
+        if !PRACTICAL.contains(&sample.rate.get()) {
+            changes.push(Change::ImpracticalRate { sample: at.get() });
+        }
         if let Some(fault) = sample.fault() {
             changes.push(Change::BelowMinimum {
                 sample: at.get(),
@@ -569,10 +582,13 @@ impl Bank {
     /// is kept as read, with its zones, and listed as [`Change::BelowMinimum`] or
     /// [`Change::ZoneBelowMinimum`]: §7.10 lets a reader leave one unplayed only where it cannot
     /// be played without artifacts, and software plays any length. A sample that a [`Bank`] does
-    /// not hold (a rate outside 400 to 50,000 Hz, points outside the data, a compressed sample
+    /// not hold (points outside the data, a compressed sample
     /// that is not a mono Ogg Vorbis stream of a known length) is left out with the zones that
     /// name it, and what that empties is left out too. Two things are changed rather than left out, and listed: a link to a
     /// sample that is gone, and the points around a loop that a zone plays.
+    /// A rate under 400 Hz or over 50,000 Hz is kept and listed as
+    /// [`Change::ImpracticalRate`]; a stated 0 has been read as 400 Hz, the nearest rate any
+    /// hardware reproduces, and listed as [`Change::Ignored`].
     ///
     /// An instrument that has one side of a stereo pair without the other is carried over as it
     /// is: [`to_vec`](Self::to_vec) writes the pair as two mono samples, and refuses it only
@@ -589,7 +605,7 @@ impl Bank {
         bank.info = info;
         bank.samples = samples(sf2, has_rom, &mut changes);
         relink(&mut bank.samples, &mut changes);
-        minimums(&bank, &mut changes);
+        faults(&bank, &mut changes);
         match_loops(sf2, &mut bank, &mut changes);
         instruments(sf2, &mut bank, &mut changes);
         zone_minimums(&bank, &mut changes);
