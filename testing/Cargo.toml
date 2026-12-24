@@ -1,0 +1,12 @@
+[package]
+name = "tutti-sf2-testing"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+description = "Builds SoundFont 2 files from typed records, faults included, for tests"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true

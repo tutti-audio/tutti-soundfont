@@ -1,0 +1,111 @@
+# SoundFont Technical Specification 2.04: the clauses of the file format, the `tutti-sf2` list.
+# Nothing of the specification is quoted here. What a synthesizer does with a bank (§8.4, §9) is not here.
+# id | side | kind | section | status | paraphrase | note
+# The columns and statuses are in xtask/src/conformance/mod.rs; `cargo xtask check-conformance` checks them.
+sf2/1.4#1 | reader | required | §1.4, §5.1 | covered | a SoundFont 1.x file is another format: a major version other than 2 is refused |
+sf2/3.1#1 | reader | required | §3.1 | covered | a chunk is a four-character id, a 32-bit little-endian size and the data, padded to an even length |
+sf2/3.1#2 | reader | required | §3.1, §3.2 | covered | the INFO sub-chunks may come in any order; every other chunk and sub-chunk keeps its order |
+sf2/3.1#3 | writer | recommended | §3.1 | na-other-side | INFO sub-chunks are best written in the order of the document | §3.1: a recommendation on the order a file is written in
+sf2/3.2#1 | reader | required | §3.2, §4.1 | covered | the file is a RIFF form sfbk of three LIST chunks: INFO, sdta and pdta |
+sf2/3.2#2 | reader | required | §3.2, §10.2 | covered | an unknown sub-chunk of INFO is ignored |
+sf2/3.3#1 | reader | required | §3.3, §10.1 | covered | a file whose chunk sizes disagree with what it holds is refused |
+sf2/3.3#2 | reader |  | §3.3 | informative | a utility may recover data from a damaged file | §3.3: describes what developers may produce; no requirement on a reader
+sf2/4.5#1 | reader | required | §4.5, §8.1.2 | covered | a range amount is two bytes, the low end of the range first | §8.1.2 (keyRange) states the opposite byte order from the §4.5 type; the type is followed
+sf2/4.5#2 | reader | required | §4.5, §7.10 | covered | sample types are mono 1, right 2, left 4, linked 8, and bit 15 marks a ROM sample |
+sf2/5.1#1 | reader | required | §5.1 | covered | ifil is mandatory and four bytes long, or the file is refused |
+sf2/5.1#2 | reader | required | §5.1 | covered | a later minor version is read: unknown enumerators and INFO chunks are ignored |
+sf2/5.2#1 | reader | required | §5.2 | covered | an isng that is absent or unterminated is ignored and EMU8000 assumed | which other engines are known is the synthesizer's: a terminated name is reported as written
+sf2/5.2#2 | reader | recommended | §5.2 | covered | the isng string is kept as written, case included |
+sf2/5.3#1 | reader | required | §5.3 | covered | an INAM that is absent or unterminated is ignored |
+sf2/5.3#2 | writer | recommended | §5.3 | na-other-side | a rewritten file is given a valid name | §5.3: concerns writing a file back
+sf2/5.4#1 | reader | required | §5.4 | covered | an irom that is absent or unterminated is ignored: the file references no ROM samples |
+sf2/5.5#1 | reader | required | §5.5 | covered | an iver that is missing or not four bytes is ignored |
+sf2/5.5#2 | reader | required | §5.4, §5.5 | covered | ROM data is usable only with both irom and iver |
+sf2/5.5#3 | writer | required | §5.4, §5.5 | na-other-side | no file is written that accesses ROM samples without irom and iver | §5.5: a rule for files being written
+sf2/5.6#1 | reader | required | §5.6 | covered | an ICRD that is not terminated or not ASCII is ignored |
+sf2/5.7#1 | reader | required | §5.7 | covered | an IENG that is not terminated or not ASCII is ignored |
+sf2/5.8#1 | reader | required | §5.8 | covered | an IPRD that is not terminated or not ASCII is ignored |
+sf2/5.9#1 | reader | required | §5.9 | covered | an ICOP that is not terminated or not ASCII is ignored |
+sf2/5.10#1 | reader | required | §5.10 | covered | an ICMT of up to 65,536 bytes is read, and ignored when not terminated or not ASCII |
+sf2/5.11#1 | reader | required | §5.11 | covered | an ISFT that is not terminated or not ASCII is ignored |
+sf2/5#1 | reader | permitted | §5.2 to §5.11 | covered | an INFO string has at most 256 bytes, the comment 65,536; a longer one is ignored | reading: the sections give the size a string has; a longer one is taken as unusable
+sf2/5#2 | writer | recommended | §5.6, §5.11 | na-other-side | conventions for the date and tool strings | §5.6 and §5.11: how a creating program fills the strings
+sf2/6#1 | reader | required | §6 | covered | smpl is optional and has an even size |
+sf2/6.1#1 | reader | required | §6.1 | covered | smpl points are signed 16-bit little-endian |
+sf2/6.1#2 | writer | required | §6.1 | na-other-side | at least 46 zero points follow every sample | §6.1: a rule for the data a bank holds; a reader plays what is there
+sf2/6.2#1 | reader | required | §6.2 | covered | sm24 gives the low 8 bits of each smpl point, one byte a point |
+sf2/6.2#2 | reader | required | §6.2 | covered | sm24 without smpl is ignored |
+sf2/6.2#3 | reader | required | §6.2 | covered | sm24 in a file older than 2.04 is ignored |
+sf2/6.2#4 | reader | required | §6.2 | covered | sm24 whose size is not half of smpl, rounded up to even, is ignored | reading: the size is the chunk's own, the extra byte of an odd half included
+sf2/6.2#5 | reader | required | §6.2 | covered | when sm24 is ignored the smpl data alone is what there is |
+sf2/6.3#1 | writer | required | §6.3 | na-other-side | loop points are surrounded by valid and matching data | §6.3: rules for the sample data of a bank
+sf2/7.2#1 | reader | required | §7.2 | covered | phdr divides into 38-byte records with at least two records, or the file is refused |
+sf2/7.2#2 | reader | required | §7.2 | covered | preset bag indices are monotonic and the terminal one matches the pbag size |
+sf2/7.2#3 | reader | required | §7.2 | covered | a preset with no zone is ignored |
+sf2/7.2#4 | reader | required | §7.2 | covered | a preset whose program or bank is no MIDI value is kept |
+sf2/7.2#5 | reader | required | §7.2 | covered | presets with the same name, or the same program and bank, are all kept in file order |
+sf2/7.2#6 | reader | recommended | §7.2 | covered | library, genre and morphology are kept as read |
+sf2/7.2#7 | reader | required | §7.2 | covered | the terminal preset header is never accessed |
+sf2/7.3#1 | reader | required | §7.3 | covered | pbag is a multiple of 4 bytes, and its indices are monotonic and match the pgen and pmod sizes |
+sf2/7.3#2 | reader | required | §7.3 | covered | a first zone of several that has no closing instrument generator is global |
+sf2/7.3#3 | reader | required | §7.3 | covered | a later zone without instrument is ignored |
+sf2/7.3#4 | reader | required | §7.3 | covered | an empty global zone, without generators or modulators, is ignored |
+sf2/7.4#1 | reader | required | §7.4, §7.8 | covered | pmod and imod are multiples of 10 bytes, and the terminal record is ignored |
+sf2/7.4#2 | reader | required | §7.4, §7.8 | covered | a modulator with an unknown source or amount source is ignored |
+sf2/7.4#3 | reader | required | §7.4, §7.8 | covered | a modulator with an unknown destination is ignored |
+sf2/7.4#4 | reader | required | §7.4, §7.8 | covered | a modulator with an unknown transform is ignored |
+sf2/7.4#5 | reader | required | §7.4, §7.8 | covered | of two modulators of a zone with one source, destination and amount source, the earlier is ignored |
+sf2/7.4#6 | reader | required | §7.4, §7.8 | covered | a link destination indexes a modulator of the same zone; past the zone it is ignored |
+sf2/7.4#7 | reader | required | §7.4, §7.8 | covered | a link source that nothing links to is ignored | §7.4 writes sfModAmtSrcOper where only sfModSrcOper can be linked to
+sf2/7.4#8 | reader | required | §7.4, §7.8 | covered | link as an amount source is ignored |
+sf2/7.4#9 | reader | required | §7.4, §9.5.4 | covered | the modulators of a circular link are ignored |
+sf2/7.4#10 | reader | required | §9.5.4 | covered | several modulators may link to one, in any order, and links chain |
+sf2/7.4#11 | reader |  | §7.4, §7.8 | informative | a 2.00 bank has only the terminal modulator | §7.4: states what SoundFont 2.00 files hold; the general rules read them
+sf2/7.5#1 | reader | required | §7.5, §7.9 | covered | pgen and igen are multiples of 4 bytes, or the file is refused |
+sf2/7.5#2 | reader | required | §7.5, §7.9 | covered | a key range that is not first in its zone is ignored |
+sf2/7.5#3 | reader | required | §7.5, §7.9 | covered | a velocity range preceded by anything but a key range is ignored |
+sf2/7.5#4 | reader | required | §7.5, §7.9 | covered | generators after the instrument or sample generator are ignored |
+sf2/7.5#5 | reader | required | §7.5, §7.9 | covered | of two generators of a zone with one operator, the earlier is ignored |
+sf2/7.5#6 | reader | required | §7.5, §7.9 | covered | an unknown generator is ignored |
+sf2/7.5#7 | reader | required | §7.5 | covered | an instrument index at or past the terminal instrument refuses the file |
+sf2/7.9#1 | reader | required | §7.9 | covered | a sample index at or past the terminal sample refuses the file |
+sf2/7.6#1 | reader | required | §7.6 | covered | inst divides into 22-byte records with at least two records, or the file is refused |
+sf2/7.6#2 | reader | required | §7.6 | covered | instrument bag indices are monotonic and the terminal one matches the ibag size |
+sf2/7.6#3 | reader | required | §7.6 | covered | an instrument with no zone is ignored | §7.6 writes preset where it speaks of instruments
+sf2/7.6#4 | reader | permitted | §7.6 | covered | orphaned instruments do not reject the file |
+sf2/7.7#1 | reader | required | §7.7 | covered | ibag is a multiple of 4 bytes, and its indices are monotonic and match the igen and imod sizes |
+sf2/7.7#2 | reader | required | §7.7 | covered | a first zone of several that has no closing sampleID generator is global |
+sf2/7.7#3 | reader | required | §7.7 | covered | a later zone without sampleID is ignored, and so is an empty global zone |
+sf2/7.10#1 | reader | required | §7.10 | covered | shdr divides into 46-byte records, or the file is refused |
+sf2/7.10#2 | reader | required | §7.10 | covered | start, end and loop points are absolute points of the sample data |
+sf2/7.10#3 | reader | required | §7.10 | covered | points of a RAM sample outside the sample data are reported |
+sf2/7.10#4 | reader | required | §7.10 | covered | a sample rate of 0 is illegal and replaced by the nearest practical value | reading: any rate above 0 is practical in software; 0 reads as 400
+sf2/7.10#5 | reader | required | §7.10 | covered | an original key of 255, or of 128 to 254, reads as 60 |
+sf2/7.10#6 | reader | required | §7.10 | covered | the pitch correction is signed cents |
+sf2/7.10#7 | reader | required | §7.10 | covered | a ROM sample in a file with no valid irom refuses the file |
+sf2/7.10#8 | reader | required | §7.10 | covered | the link of a mono sample is ignored |
+sf2/7.10#9 | reader | required | §7.10 | covered | the link of a left or right sample names the header of the opposite side |
+sf2/7.10#10 | reader | permitted | §7.10 | covered | orphaned samples do not reject the file |
+sf2/7.10#11 | writer | permitted | §7.10 | na-other-side | minimum sample, loop and margin lengths | §7.10: constraints on the sample data; a player may optionally not play a sample that breaks them, and all are kept
+sf2/8.1.1#1 | reader |  | §8.1.1 | informative | the five kinds of generator | §8.1.1: defines terms; the requirements are in §8.5 and §9.4
+sf2/8.1.2#1 | reader | required | §8.1.2 | covered | generators 14, 18 to 20, 42, 49, 55, 59 and 60 are unused or reserved and ignored |
+sf2/8.1.2#2 | reader | required | §8.1.2 | covered | the two low bits of sampleModes give the loop: 0 and 2 none, 1 continuous, 3 until release |
+sf2/8.1.2#3 | reader | required | §8.1.2 | covered | an exclusive class of 0 is no class |
+sf2/8.1.2#4 | reader | required | §8.1.2 | covered | an overriding root key of -1 is none |
+sf2/8.1.2#5 | reader | recommended | §8.1.2 | covered | sampleModes in a global zone is ignored |
+sf2/8.1.3#1 | reader | required | §8.1.3 | covered | each value generator has a default and a range |
+sf2/8.2#1 | reader | required | §8.2 | covered | a source word is a 7-bit index, the controller flag, direction, polarity and type |
+sf2/8.2.1#1 | reader | required | §8.2.1 | covered | the general controllers are 0, 2, 3, 10, 13, 14, 16 and 127; another index ignores the modulator |
+sf2/8.2.1#2 | reader | required | §8.2.1 | covered | a controller source of 0, 6, 32 to 63, 98 to 101 or 120 to 127 ignores the modulator |
+sf2/8.2.2#1 | reader | required | §8.2.2, §8.2.3 | covered | bit 8 is the direction and bit 9 the polarity |
+sf2/8.2.4#1 | reader | required | §8.2.4 | covered | the source types are linear 0, concave 1, convex 2 and switch 3; another ignores the modulator | §8.2.4 also reserves bits 11 to 15, which types 2 and 3 use; the list of types is followed
+sf2/8.3#1 | reader | required | §8.3 | covered | the transforms are linear 0 and absolute value 2 |
+sf2/8.5#1 | reader | required | §8.5, §9.4 | covered | sample and substitution generators are ignored in a preset zone |
+sf2/10.1#1 | reader | required | §10.1 | covered | a missing required chunk or a pointer out of range refuses the file |
+sf2/10.2#1 | reader | required | §10.2 | covered | an unknown chunk outside INFO refuses the file |
+sf2/10.3#1 | reader | required | §10.3 | covered | an unknown enumerator drops the generator or modulator alone |
+sf2/10.4#1 | reader | recommended | §10.4 | covered | an illegal value drops the optional generator or modulator that holds it |
+sf2/10.5#1 | reader | permitted | §10.5 | covered | a value outside the useful range is kept as written: the nearest value is substituted after summing |
+sf2/10.6#1 | reader | recommended | §10.6 | covered | an instrument or zone lacking a required parameter is ignored |
+sf2/10.7#1 | reader | required | §10.7 | covered | an enumerator illegal where it stands is ignored: instrument in an instrument, sampleID in a preset |
+sf2/11#1 | reader |  | §11 | informative | silicon banks in ROM and their header | §11: a ROM image format, which is not the file this crate reads

@@ -1,0 +1,397 @@
+//! Modulators (§7.4, §8.2, §8.3, §9.5).
+
+use crate::generator::ValueGenerator;
+use crate::ignored::{Ignored, Level, Log, Place};
+use crate::records::ModulatorRecord;
+use alloc::collections::BTreeMap;
+use alloc::vec;
+use alloc::vec::Vec;
+use tutti_midi1::U7;
+
+/// The destination bit that marks a link to another modulator (§7.4).
+const LINK_DESTINATION: u16 = 0x8000;
+
+/// A Control Change that may be a modulator source: not 0, 6, 32 to 63, 98 to 101 or 120 to
+/// 127 (§8.2.1).
+///
+/// ```
+/// use tutti_midi1::U7;
+/// use tutti_sf2::SourceController;
+///
+/// assert!(SourceController::new(U7::new(7).unwrap()).is_some());
+/// assert!(SourceController::new(U7::new(6).unwrap()).is_none());
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SourceController(U7);
+
+impl SourceController {
+    /// The controller `number`, or `None` if it is illegal as a source.
+    #[must_use]
+    pub fn new(number: U7) -> Option<Self> {
+        (!matches!(number.get(), 0 | 6 | 32..=63 | 98..=101 | 120..=127)).then_some(Self(number))
+    }
+
+    /// The controller number.
+    #[must_use]
+    pub fn get(self) -> U7 {
+        self.0
+    }
+}
+
+/// What a source reads (§8.2.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Controller {
+    /// No controller: its output is 1.
+    None,
+    /// The velocity of the note.
+    NoteOnVelocity,
+    /// The key number of the note.
+    NoteOnKey,
+    /// Polyphonic key pressure.
+    PolyPressure,
+    /// Channel pressure.
+    ChannelPressure,
+    /// The pitch wheel.
+    PitchWheel,
+    /// The pitch wheel sensitivity, RPN 0.
+    PitchWheelSensitivity,
+    /// The outputs of the modulators linked to this one.
+    Link,
+    /// A MIDI Control Change.
+    ControlChange(SourceController),
+}
+
+/// Which way a source runs (§8.2.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Direction {
+    /// From the controller's minimum to its maximum.
+    Positive,
+    /// From the controller's maximum to its minimum.
+    Negative,
+}
+
+/// What a source maps onto (§8.2.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Polarity {
+    /// 0 to 1.
+    Unipolar,
+    /// -1 to 1.
+    Bipolar,
+}
+
+/// The shape of a source's mapping (§8.2.4).
+///
+/// §8.2.4 puts the type in bits 10 to 15 and has a modulator ignored when any of bits 11 to 15
+/// is set, yet it then defines types 2 and 3, which set bit 11. The list of types is followed:
+/// a type above 3 is unknown, and ignores the modulator.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Curve {
+    /// Type 0.
+    Linear,
+    /// Type 1.
+    Concave,
+    /// Type 2.
+    Convex,
+    /// Type 3.
+    Switch,
+}
+
+/// A modulator source (`SFModulator`, §8.2).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Source {
+    /// What is read.
+    pub controller: Controller,
+    /// Which way it runs.
+    pub direction: Direction,
+    /// What it maps onto.
+    pub polarity: Polarity,
+    /// The shape of the mapping.
+    pub curve: Curve,
+}
+
+impl Source {
+    /// The source a word states, or `None` if the word is reserved or illegal.
+    fn from_word(word: u16) -> Option<Self> {
+        let index = U7::masked(word.to_le_bytes()[0]);
+        let controller = if word & 0x0080 != 0 {
+            Controller::ControlChange(SourceController::new(index)?)
+        } else {
+            match index.get() {
+                0 => Controller::None,
+                2 => Controller::NoteOnVelocity,
+                3 => Controller::NoteOnKey,
+                10 => Controller::PolyPressure,
+                13 => Controller::ChannelPressure,
+                14 => Controller::PitchWheel,
+                16 => Controller::PitchWheelSensitivity,
+                127 => Controller::Link,
+                _ => return None,
+            }
+        };
+        Some(Self {
+            controller,
+            direction: if word & 0x0100 == 0 {
+                Direction::Positive
+            } else {
+                Direction::Negative
+            },
+            polarity: if word & 0x0200 == 0 {
+                Polarity::Unipolar
+            } else {
+                Polarity::Bipolar
+            },
+            curve: match word >> 10 {
+                0 => Curve::Linear,
+                1 => Curve::Concave,
+                2 => Curve::Convex,
+                3 => Curve::Switch,
+                _ => return None,
+            },
+        })
+    }
+}
+
+/// The index of a modulator in its zone's list. Only [`parse`](crate::parse) makes one, so it
+/// is in that list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ModulatorIndex(usize);
+
+impl ModulatorIndex {
+    /// The position in the zone's `modulators`.
+    #[must_use]
+    pub fn get(self) -> usize {
+        self.0
+    }
+}
+
+/// Where a modulator's output goes (§7.4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Destination {
+    /// Added to the sum of a generator.
+    Generator(ValueGenerator),
+    /// Into the source of a modulator of the same zone, whose source is [`Controller::Link`].
+    Link(ModulatorIndex),
+}
+
+/// What is done to a modulator's output (`SFTransform`, §8.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Transform {
+    /// Nothing (0).
+    Linear,
+    /// Its absolute value (2).
+    Absolute,
+}
+
+/// A modulator of one zone (`sfModList`, §7.4; `sfInstModList`, §7.8).
+///
+/// Within a zone no two state the same source, destination and amount source, every link
+/// destination leads to a modulator whose source is `link`, every such modulator is linked to,
+/// and the links have no circle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Modulator {
+    /// The source.
+    pub source: Source,
+    /// The destination.
+    pub destination: Destination,
+    /// The amount, in the destination's unit.
+    pub amount: i16,
+    /// The source that scales the amount. Its controller is never [`Controller::Link`].
+    pub amount_source: Source,
+    /// The transform.
+    pub transform: Transform,
+}
+
+/// Where a record's destination points, before the zone's ignored records are taken out.
+#[derive(Debug, Clone, Copy)]
+enum Target {
+    Generator(ValueGenerator),
+    Record(usize),
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Candidate {
+    source: Source,
+    target: Target,
+    amount: i16,
+    amount_source: Source,
+    transform: Transform,
+}
+
+/// The chunk a level's modulators are in.
+pub(crate) fn place(level: Level) -> Place {
+    match level {
+        Level::Preset => Place::Pmod,
+        Level::Instrument => Place::Imod,
+    }
+}
+
+/// The fields of one record that are defined, or why not.
+fn decode(level: Level, record: usize, raw: ModulatorRecord) -> Result<Candidate, Ignored> {
+    let unknown_source = Ignored::UnknownSource { level, record };
+    let source = Source::from_word(raw.source).ok_or(unknown_source)?;
+    let amount_source = Source::from_word(raw.amount_source).ok_or(unknown_source)?;
+    if amount_source.controller == Controller::Link {
+        return Err(Ignored::LinkedAmountSource { level, record });
+    }
+    let transform = match raw.transform {
+        0 => Transform::Linear,
+        2 => Transform::Absolute,
+        _ => return Err(Ignored::UnknownTransform { level, record }),
+    };
+    let target = if raw.destination & LINK_DESTINATION != 0 {
+        Target::Record(usize::from(raw.destination & !LINK_DESTINATION))
+    } else {
+        let generator = ValueGenerator::from_operator(raw.destination);
+        Target::Generator(generator.ok_or(Ignored::UnknownDestination { level, record })?)
+    };
+    Ok(Candidate {
+        source,
+        target,
+        amount: raw.amount,
+        amount_source,
+        transform,
+    })
+}
+
+/// The records that are part of a circle of links. A record links to at most one other, so each
+/// chain of links is followed once.
+fn circular(candidates: &[Option<Candidate>]) -> Vec<usize> {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Seen {
+        No,
+        OnPath,
+        Done,
+    }
+    let next = |at: usize| match candidates[at]?.target {
+        Target::Record(to) => candidates.get(to)?.map(|_| to),
+        Target::Generator(_) => None,
+    };
+    let mut seen = vec![Seen::No; candidates.len()];
+    let mut circular = Vec::new();
+    let mut path = Vec::new();
+    for start in 0..candidates.len() {
+        let mut at = Some(start);
+        while let Some(here) = at.filter(|&here| seen[here] == Seen::No) {
+            seen[here] = Seen::OnPath;
+            path.push(here);
+            at = next(here);
+        }
+        if let Some(back) = at.filter(|&at| seen[at] == Seen::OnPath) {
+            circular.extend(path.iter().copied().skip_while(|&member| member != back));
+        }
+        for member in path.drain(..) {
+            seen[member] = Seen::Done;
+        }
+    }
+    circular
+}
+
+/// The modulators of one zone: `records` of the level's modulator chunk, the first of them at
+/// `base`.
+pub(crate) fn zone(
+    level: Level,
+    records: &[ModulatorRecord],
+    base: usize,
+    log: &mut Log,
+) -> Vec<Modulator> {
+    let mut ignore = |at: usize, what| log.push(place(level), base + at, what);
+
+    // The later of two with one identity stands.
+    let identity = |m: &ModulatorRecord| (m.source, m.destination, m.amount_source);
+    let last: BTreeMap<_, _> = records
+        .iter()
+        .enumerate()
+        .map(|(at, raw)| (identity(raw), at))
+        .collect();
+    let mut candidates: Vec<Option<Candidate>> = records
+        .iter()
+        .enumerate()
+        .map(|(at, raw)| {
+            let record = base + at;
+            if last.get(&identity(raw)) != Some(&at) {
+                ignore(at, Ignored::RepeatedModulator { level, record });
+                return None;
+            }
+            decode(level, record, *raw)
+                .map_err(|what| ignore(at, what))
+                .ok()
+        })
+        .collect();
+
+    // Circles first, whole: every member sees the circle before any is taken out.
+    for at in circular(&candidates) {
+        candidates[at] = None;
+        let record = base + at;
+        ignore(at, Ignored::CircularLink { level, record });
+    }
+
+    // Who links to each record.
+    let mut linkers = vec![Vec::new(); records.len()];
+    let mut linked = vec![0_usize; records.len()];
+    for (at, candidate) in candidates.iter().enumerate() {
+        if let Some(Target::Record(to)) = candidate.map(|c| c.target)
+            && to < records.len()
+        {
+            linkers[to].push(at);
+            linked[to] += 1;
+        }
+    }
+    // Ignoring one can leave another with nowhere to send, or nothing sent to it: each is
+    // looked at again when a neighbour goes.
+    let mut pending: Vec<usize> = (0..records.len()).rev().collect();
+    while let Some(at) = pending.pop() {
+        let Some(candidate) = candidates[at] else {
+            continue;
+        };
+        let record = base + at;
+        let dangling = match candidate.target {
+            Target::Generator(_) => false,
+            Target::Record(to) => !candidates
+                .get(to)
+                .copied()
+                .flatten()
+                .is_some_and(|c| c.source.controller == Controller::Link),
+        };
+        let what = if dangling {
+            Ignored::DanglingLink { level, record }
+        } else if candidate.source.controller == Controller::Link && linked[at] == 0 {
+            Ignored::UnlinkedSource { level, record }
+        } else {
+            continue;
+        };
+        candidates[at] = None;
+        ignore(at, what);
+        if let Target::Record(to) = candidate.target
+            && to < records.len()
+        {
+            linked[to] -= 1;
+            pending.push(to);
+        }
+        pending.extend_from_slice(&linkers[at]);
+    }
+
+    // Each record's position among those that stand.
+    let positions: Vec<usize> = candidates
+        .iter()
+        .scan(0, |standing, candidate| {
+            let position = *standing;
+            *standing += usize::from(candidate.is_some());
+            Some(position)
+        })
+        .collect();
+    candidates
+        .iter()
+        .flatten()
+        .map(|c| Modulator {
+            source: c.source,
+            destination: match c.target {
+                Target::Generator(generator) => Destination::Generator(generator),
+                // A link that stands names a record that stands.
+                Target::Record(to) => Destination::Link(ModulatorIndex(positions[to])),
+            },
+            amount: c.amount,
+            amount_source: c.amount_source,
+            transform: c.transform,
+        })
+        .collect()
+}
