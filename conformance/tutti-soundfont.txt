@@ -95,3 +95,16 @@ sf2/9.1.7#6 | synth | required | §8.1.2 gen 31, 32, 39, 40 | covered | hold and
 sf2/9.1.7#7 | synth | required | §8.1.2 gen 7, 11 | covered | the modulation envelope moves pitch and cutoff by its depths |
 sf2/9.5#20 | synth | required | §9.5.1, §9.6 | covered | a change of a controller or parameter reaches a note that is sounding |
 sf2/9.7#1 | synth |  | §9.7 | informative | a renderer may approximate where the model cannot be met exactly | §9.7: "a best practical reproduction is all that is expected"
+
+# Version 3 (SF3): playing compressed samples, with the `sf3` feature. The description of the
+# format is FluidSynth's wiki page SoundFont3Format; `converter` is musescore/sftools,
+# `polyphone` Polyphone's reader. The file format is in the `tutti-soundfont-file` list.
+sf3/decode#1 | synth | required | wiki Individually compressed samples | covered | each compressed sample is its own stream, decompressed and played as a sample |
+sf3/decode#2 | synth | required | wiki sample data index fields, converter, polyphone | covered | the stream that is decoded ends one byte before the header's end | the wiki says the end names the last byte; the converter and the readers take one past
+sf3/decode#3 | synth | required | wiki sample data index fields, Vorbis I §A.2 | covered | the decoded sample is as long as the stream's last granule position states |
+sf3/decode#4 | synth | required | wiki sample data index fields | covered | the loop points count samples from the start of the decoded sample |
+sf3/decode#5 | synth | required | wiki sfSampleType | covered | a compressed sample with a channel count other than one is invalid |
+sf3/decode#6 | synth | required | wiki sfSampleType | covered | a sample whose encoding is unknown, unsupported or broken is invalid |
+sf3/decode#7 | synth | permitted | wiki sfSampleType | covered | every instrument and preset that uses an invalid sample is rejected | encouraged by the wiki, and followed
+sf3/decode#8 | synth | permitted | polyphone | covered | pad bytes after a stream, inside its byte range, do not disturb decoding | Polyphone pads each stream to a multiple of four bytes
+

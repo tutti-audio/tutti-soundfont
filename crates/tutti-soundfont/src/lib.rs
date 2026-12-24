@@ -7,6 +7,12 @@
 //!
 //! "SoundFont" is a trademark registered to E-mu Systems, Inc.
 //!
+//! # Compressed banks
+//!
+//! A version 3 (SF3) bank may hold samples as Ogg Vorbis streams. The `sf3` feature, off by
+//! default, decodes them when the [`Bank`] is made; without it such a bank is refused with
+//! [`BankError::CompressedSample`].
+//!
 //! # Modulators
 //!
 //! [`Layer::value`] is a generator's value for one note: the amounts of the zones, the
@@ -40,10 +46,15 @@ mod layer;
 mod modulator;
 mod pool;
 mod resolve;
+#[cfg(feature = "sf3")]
+mod sf3;
 mod voice;
 
 pub use bank::{Bank, BankError, PresetBank, PresetId, PresetInfo, Region, RegionId};
 pub use channel::ChannelInputs;
 pub use layer::{Layer, NoteSources};
 pub use pool::SamplePoints;
+#[cfg(feature = "sf3")]
+#[cfg_attr(docsrs, doc(cfg(feature = "sf3")))]
+pub use sf3::{SampleFault, UnusableSample};
 pub use voice::{Glide, Mix, Outputs, Strike, Voice, VoiceSettings};

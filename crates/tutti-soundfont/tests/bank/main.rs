@@ -2,6 +2,8 @@
 //! samples pair. Each expected figure is read off the specification's rules.
 
 mod modulators;
+#[cfg(feature = "sf3")]
+mod sf3;
 mod voice;
 
 #[global_allocator]
@@ -10,7 +12,9 @@ static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisable
 use tutti_dsp_sample::LoopMode;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_soundfont::{Bank, BankError, Layer, PresetBank, RegionId, SamplePoints};
+#[cfg(not(feature = "sf3"))]
+use tutti_soundfont::BankError;
+use tutti_soundfont::{Bank, Layer, PresetBank, RegionId, SamplePoints};
 use tutti_soundfont_file::ValueGenerator as G;
 use tutti_soundfont_file_testing::{
     Bank as File, Instrument, Preset, Sample, Zone, amount, instrument, keys, sample, velocities,
@@ -513,6 +517,7 @@ fn a_region_goes_to_a_number_and_back() {
     assert_eq!(bank.region_id(1), None);
 }
 
+#[cfg(not(feature = "sf3"))]
 #[test]
 fn a_bank_with_a_compressed_sample_is_refused() {
     let mut file = File::compressed();

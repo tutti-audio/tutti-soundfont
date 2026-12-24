@@ -31,10 +31,12 @@ jobs:
       - run: cargo doc --workspace --no-deps --all-features --document-private-items --locked
         env:
           RUSTDOCFLAGS: -D warnings
-      # Every crate builds for the web.
+      # Every crate builds for the web, without and with the decoding of compressed samples.
       - run: cargo check --target wasm32-unknown-unknown --locked -p tutti-soundfont-file -p tutti-soundfont
+      - run: cargo check --target wasm32-unknown-unknown --locked -p tutti-soundfont --features sf3
       # The no_std crates build for a target with no std (alloc comes with it).
       - run: cargo build --target x86_64-unknown-none --locked -p tutti-soundfont-file -p tutti-soundfont
+      - run: cargo build --target x86_64-unknown-none --locked -p tutti-soundfont --features sf3
 
   # The spec is the oracle: every clause of conformance/*.txt says where it stands, and the
   # `/// Spec:` test tags name those clauses (xtask/src/conformance).

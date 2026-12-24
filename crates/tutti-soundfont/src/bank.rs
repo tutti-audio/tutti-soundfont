@@ -2,14 +2,17 @@
 
 use crate::layer::Layer;
 use crate::modulator;
+#[cfg(not(feature = "sf3"))]
+use crate::pool::Stored;
 use crate::pool::{Pool, SamplePoints};
 use crate::resolve;
+#[cfg(feature = "sf3")]
+use crate::sf3::{self, UnusableSample};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ops::Range;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_soundfont_file::SampleSource;
 use tutti_soundfont_file::{ExclusiveClass, KeyRange, Name, Sf2, VelocityRange};
 use tutti_units::Unit;
 
@@ -49,8 +52,9 @@ impl From<RegionId> for u32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum BankError {
-    /// A sample is compressed, as a version 3 bank may have it. No sample is decompressed.
-    #[error("sample {sample} is compressed, which is not decoded")]
+    /// A sample is compressed, as a version 3 bank may have it, and the `sf3` feature, which
+    /// decodes it, is off. It is not returned with the feature on.
+    #[error("sample {sample} is compressed, which is not decoded without the `sf3` feature")]
     CompressedSample {
         /// The sample's position in the model's samples.
         sample: usize,
@@ -132,6 +136,8 @@ pub struct Bank {
     pool: Pool,
     presets: Vec<Preset>,
     regions: Vec<Region>,
+    #[cfg(feature = "sf3")]
+    unusable: Vec<UnusableSample>,
 }
 
 impl Bank {
@@ -140,6 +146,16 @@ impl Bank {
     pub const LONGEST_CHAIN: usize = modulator::LONGEST_CHAIN;
 
     /// The bank of the model `sf2`.
+    ///
+    /// With the `sf3` feature, each compressed sample of a version 3 bank is decoded here, once,
+    /// as Ogg Vorbis, and two headers that name the same bytes share the points. Each decoded
+    /// value becomes a point of the pool's format, 16-bit or 24-bit as for the bank's other
+    /// samples, by [`tutti_buffers::Sample::convert_to`]: scaled by full scale, rounded half to
+    /// even and clipped, with no dither. The loop points count from the first decoded point. A
+    /// sample that cannot be decoded, or that has more than one channel, is listed by
+    /// `Bank::unusable_samples`, and every preset that uses it through an
+    /// instrument has no region, as the description of the format encourages. The rest of the
+    /// bank is made as ever.
     ///
     /// A zone whose sample cannot play makes no region: a sample of an unknown type or in ROM,
     /// or one whose offsets leave no point.
@@ -157,17 +173,36 @@ impl Bank {
     ///
     /// # Errors
     ///
-    /// [`BankError::CompressedSample`] for the first compressed sample of the file, whether or not
-    /// a zone plays it. [`BankError::LinkChain`] for a chain of links longer than
+    /// Without the `sf3` feature, [`BankError::CompressedSample`] for the first compressed sample
+    /// of the file, whether or not a zone plays it. [`BankError::LinkChain`] for a chain of links longer than
     /// [`LONGEST_CHAIN`](Self::LONGEST_CHAIN).
     pub fn new(sf2: &Sf2<'_>) -> Result<Self, BankError> {
-        let compressed = |header: &tutti_soundfont_file::SampleHeader| {
-            matches!(header.source, SampleSource::Compressed(_))
-        };
-        if let Some(sample) = sf2.samples().iter().position(compressed) {
+        #[cfg(not(feature = "sf3"))]
+        if let Some(sample) = sf2.samples().iter().position(|header| {
+            matches!(
+                header.source,
+                tutti_soundfont_file::SampleSource::Compressed(_)
+            )
+        }) {
             return Err(BankError::CompressedSample { sample });
         }
+        // `stored` is by sample index, `None` for a sample that makes what uses it unusable.
+        #[cfg(feature = "sf3")]
+        let (pool, stored, unusable) = sf3::store(sf2);
+        #[cfg(not(feature = "sf3"))]
         let pool = Pool::new(sf2.sample_data());
+        #[cfg(not(feature = "sf3"))]
+        let stored: Vec<Option<Stored>> = sf2
+            .samples()
+            .iter()
+            .map(|header| match header.source {
+                tutti_soundfont_file::SampleSource::Pcm(span) => {
+                    Some(Stored::pcm(span, pool.len()))
+                }
+                // Refused above.
+                tutti_soundfont_file::SampleSource::Compressed(_) => None,
+            })
+            .collect();
         let mut regions = Vec::new();
         let defaults = modulator::defaults();
         let presets = sf2
@@ -176,7 +211,7 @@ impl Bank {
             .map(|preset| {
                 // The parser's 16-bit zone indices bound the regions below 2^32.
                 let first = regions.len() as u32;
-                resolve::preset(sf2, &pool, &defaults, preset, &mut regions)?;
+                resolve::preset(sf2, &stored, &defaults, preset, &mut regions)?;
                 Ok(Preset {
                     name: preset.name,
                     bank: preset.bank,
@@ -189,7 +224,19 @@ impl Bank {
             pool,
             presets,
             regions,
+            #[cfg(feature = "sf3")]
+            unusable,
         })
+    }
+
+    /// The compressed samples that could not be decoded, in file order. A preset that uses one of
+    /// them has no region. A sample of an unknown type or in ROM plays nothing anyway and is not
+    /// decoded, so it is not listed.
+    #[cfg(feature = "sf3")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "sf3")))]
+    #[must_use]
+    pub fn unusable_samples(&self) -> &[UnusableSample] {
+        &self.unusable
     }
 
     /// The presets, in file order.

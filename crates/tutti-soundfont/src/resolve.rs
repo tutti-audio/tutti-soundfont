@@ -3,14 +3,13 @@
 use crate::bank::{BankError, Region};
 use crate::layer::{GENERATORS, Layer};
 use crate::modulator::{self, Root};
-use crate::pool::{self, Pool};
+use crate::pool::Stored;
 use alloc::vec;
 use alloc::vec::Vec;
 use tutti_dsp_sample::{Loop, LoopMode, SampleLayout};
 use tutti_soundfont_file::{
     InstrumentGlobal, InstrumentZone, KeyRange, PcmSpan, Preset, PresetZone, SampleChannel,
-    SampleGenerators, SampleMode, SampleSource, Sf2, ValueGenerator, ValueGenerators,
-    VelocityRange,
+    SampleGenerators, SampleIndex, SampleMode, Sf2, ValueGenerator, ValueGenerators, VelocityRange,
 };
 use tutti_units::Samples;
 
@@ -131,7 +130,7 @@ struct Above<'a> {
 /// The layer of one preset zone over one instrument zone, if anything can sound.
 fn zoned(
     sf2: &Sf2<'_>,
-    pool: &Pool,
+    stored: &[Option<Stored>],
     defaults: &[Root],
     above: &Above<'_>,
     ranges: (KeyRange, VelocityRange),
@@ -144,15 +143,14 @@ fn zoned(
     let Some(kind) = header.kind.filter(|kind| !kind.rom) else {
         return Ok(None);
     };
-    // The bank has been refused if any sample is compressed.
-    let SampleSource::Pcm(span) = header.source else {
+    // A preset that uses an unusable sample gets no layer at all.
+    let Some(Some(Stored { span, view })) = stored.get(zone.sample.get()).cloned() else {
         return Ok(None);
     };
     let set = sample_generators(
         &zone.sample_generators,
         global.map(|global| &global.sample_generators),
     );
-    let view = pool::view(span, pool.len());
     let Some(layout) = layout(span, &set, view.len()) else {
         return Ok(None);
     };
@@ -270,11 +268,22 @@ fn regions(mut zones: Vec<Zoned>, out: &mut Vec<Region>) {
 /// Appends the regions of `preset`, in file order.
 pub(crate) fn preset(
     sf2: &Sf2<'_>,
-    pool: &Pool,
+    stored: &[Option<Stored>],
     defaults: &[Root],
     preset: &Preset,
     out: &mut Vec<Region>,
 ) -> Result<(), BankError> {
+    // The description of version 3 has a reader reject every instrument and preset that uses a
+    // sample it cannot decode.
+    let unusable = |sample: SampleIndex| matches!(stored.get(sample.get()), Some(None));
+    if preset.zones.iter().any(|zone| {
+        sf2[zone.instrument]
+            .zones
+            .iter()
+            .any(|zone| unusable(zone.sample))
+    }) {
+        return Ok(());
+    }
     let global = preset.global.as_ref();
     for preset_zone in &preset.zones {
         let instrument = &sf2[preset_zone.instrument];
@@ -301,7 +310,7 @@ pub(crate) fn preset(
                     .unwrap_or(VelocityRange::FULL);
                 // A preset's ranges filter the instrument's (§9.4).
                 let ranges = (keys.intersect(own)?, velocities.intersect(own_velocities)?);
-                zoned(sf2, pool, defaults, &above, ranges, zone, shared).transpose()
+                zoned(sf2, stored, defaults, &above, ranges, zone, shared).transpose()
             })
             .collect::<Result<_, _>>()?;
         regions(zones, out);

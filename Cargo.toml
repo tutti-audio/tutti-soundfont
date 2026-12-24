@@ -36,6 +36,9 @@ debug_assert_with_mut_call = "warn"
 [workspace.dependencies]
 # The units, and `#[derive(Unit)]`.
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "6dbc46f1d487a0f70e2555514f097f1fdb8f4acd", version = "0.1.0", default-features = false }
+# `tutti-soundfont`: the decoding of SF3 samples. Its own `tutti-units` and `tutti-buffers` pins
+# are older than these, so both are built twice with `sf3`; only plain samples cross.
+tutti-vorbis = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev = "e20208b50c232dfcc7fe0b7715b9c9821321e9e2", version = "0.1.0", default-features = false }
 # `I24`, the 24-bit sample point.
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "6b6103b60c386cda41a25a20eab3824edba67e45", version = "0.1.0", default-features = false }
 # `U7` and `NoteNumber`.
