@@ -120,8 +120,7 @@ pub(crate) fn linked_to(channel: SampleChannel) -> Option<SampleIndex> {
 /// samples and loops that break them, and a written file never states one:
 /// [`to_vec`](Self::to_vec) refuses or rewrites it. What only the whole bank shows is left to the writing, and refused
 /// there by name (see [`EncodeError`](crate::EncodeError)): it needs a preset and an
-/// instrument; a stereo pair needs both its sides in each instrument that has one, and no note
-/// that sounds it twice (§7.10); a sample needs 48 points, and a loop that a zone plays the
+/// instrument; a sample needs 48 points, and a loop that a zone plays the
 /// minimum lengths around it; and the records must fit the file's 16-bit counts. Names two
 /// things share and presets with one bank and number are kept, and written apart.
 ///

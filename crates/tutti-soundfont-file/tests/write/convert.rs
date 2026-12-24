@@ -415,7 +415,7 @@ fn a_loop_a_zone_plays_keeps_the_points_it_was_read_with() {
     let read: Vec<i16> = (1..=48).collect();
     assert_eq!(pcm(&bank, 0).points(), Points::Short(read.clone()));
     let (bytes, written) = bank.to_vec().expect("written");
-    assert_eq!(written, []);
+    assert_eq!(written, [Change::LoopUnmatched { sample: 0 }]);
     let sf2 = parse(&bytes).expect("read again");
     assert_eq!(stored_points(&sf2, 0).0[..48], read);
 

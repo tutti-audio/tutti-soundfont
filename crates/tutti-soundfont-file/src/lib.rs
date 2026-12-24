@@ -53,11 +53,16 @@
 //! and §5.5. Where it words one as advice, the items say what is done:
 //! [`Pcm::looped`] and [`Bank::match_loop_points`] (matching points around a loop, which
 //! reading leaves as they are), [`InfoText::date`] and [`InfoText::tools`].
-//! A rate is a [`SampleHz`], any but 0: the span §7.10 advises keeping to is for hardware. The rules about the whole
-//! bank are checked when it is written, so that a bank that was read can break one and be put
-//! right: a stereo pair that is in one instrument, once for each note (§7.10). Unique names and
-//! preset numbers (§7.2, §7.6, §7.10) are a written file's too, which [`Bank::to_vec`] meets by
-//! stating others for the later of two, listed as a [`Change`].
+//! A rate is a [`SampleHz`], any but 0: the span §7.10 advises keeping to is for hardware.
+//!
+//! Three pieces of advice can be met only by changing what a bank sounds: matched points around
+//! a loop (§6.3, §7.10), and a stereo pair that is in one instrument, once for each note
+//! (§7.10). A bank that breaks one is written as it is and each case listed as a [`Change`].
+//! This follows what the specification says of a bank read with two presets, instruments or
+//! samples of one name (§7.2, §7.6, §7.10): none is to be dropped, and each may stay as it was
+//! read. A requirement is different: [`Bank::to_vec`] refuses what breaks one, or rewrites it
+//! where that changes nothing sounded. Unique names and preset numbers (§7.2, §7.6, §7.10) are
+//! met that way, by stating others for the later of two, listed as a [`Change`].
 //!
 //! # What the model holds
 //!

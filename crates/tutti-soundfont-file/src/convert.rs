@@ -95,6 +95,29 @@ pub enum Change {
         /// Its position.
         sample: usize,
     },
+    /// Written, not read: a zone plays the sample's header loop, and the points around the two
+    /// ends of it differ (§6.3, §7.10). They are written as they are;
+    /// [`Bank::match_loop_points`] forces them.
+    LoopUnmatched {
+        /// The sample's position.
+        sample: usize,
+    },
+    /// Written, not read: an instrument has one side of a stereo pair alone, and another has
+    /// both (§7.10). The pair is written linked, as it is.
+    PairSplit {
+        /// The instrument with one side.
+        instrument: usize,
+        /// The side it has.
+        sample: usize,
+    },
+    /// Written, not read: one note can sound a stereo pair twice in an instrument (§7.10). The
+    /// zones are written as they are.
+    PairTwice {
+        /// The instrument.
+        instrument: usize,
+        /// The side with two zones for one note; each side with them is listed.
+        sample: usize,
+    },
     /// A sample is left out, and every zone that names it.
     Sample {
         /// Its position.
@@ -562,10 +585,8 @@ impl Bank {
     /// hardware reproduces, and listed as [`Change::Ignored`].
     ///
     /// An instrument that has one side of a stereo pair without the other is carried over as it
-    /// is: [`to_vec`](Self::to_vec) writes the pair as two mono samples, and refuses it only
-    /// where another instrument has both sides, until that is put right with
-    /// [`unlink`](Self::unlink) or [`set_instrument`](Self::set_instrument). So is a pair an instrument can sound twice, which is put right
-    /// with [`set_instrument`](Self::set_instrument). Names two things share and presets with one
+    /// is, as is a pair an instrument can sound twice: [`to_vec`](Self::to_vec) writes each and
+    /// lists it. Names two things share and presets with one
     /// bank and number are kept as read too, and written apart.
     #[must_use]
     pub fn from_sf2(sf2: &Sf2<'_>, name: InfoText<255>) -> (Self, Vec<Change>) {

@@ -5,11 +5,11 @@ use crate::{
 };
 use tutti_buffers::I24;
 use tutti_soundfont_file::{
-    Bank, BankError, BankInfo, Content, Controller, Curve, Destination, Direction, EncodeError,
-    Ignored, InfoText, InstrumentGlobal, InstrumentIndex, Level, Modulator, ModulatorIndex, Name,
-    Pcm, PcmSpan, Points, Polarity, Preset, PresetGlobal, RomSpan, SampleChannel, SampleFault,
-    SampleGenerators, SampleHz, SampleMode, Source, TextError, Transform, ValueGenerator,
-    ValueGenerators, Version,
+    Bank, BankError, BankInfo, Change, Content, Controller, Curve, Destination, Direction,
+    EncodeError, Ignored, InfoText, InstrumentGlobal, InstrumentIndex, Level, Modulator,
+    ModulatorIndex, Name, Pcm, PcmSpan, Points, Polarity, Preset, PresetGlobal, RomSpan,
+    SampleChannel, SampleFault, SampleGenerators, SampleHz, SampleMode, Source, TextError,
+    Transform, ValueGenerator, ValueGenerators, Version,
 };
 
 fn short(pcm: &Pcm) -> Vec<i16> {
@@ -485,4 +485,26 @@ fn a_rate_is_any_but_0() {
     for rate in [1, 399, 50_001, u32::MAX] {
         assert_eq!(SampleHz::new(rate).map(SampleHz::get), Some(rate));
     }
+}
+
+/// Spec: sf2/6.3#2
+#[test]
+fn a_bank_that_plays_an_unmatched_loop_is_written_as_it_is_and_listed() {
+    let (mut bank, sample_index, at, _) = bank();
+    // A loop that a zone's offsets move is not the header's.
+    let mut moved = looping(sample_index);
+    moved.sample_generators.loop_start = Some(1);
+    bank.set_instrument(at, instrument(vec![moved]))
+        .expect("kept");
+    assert_eq!(bank.to_vec().expect("written").1, []);
+    let zones = vec![looping(sample_index), looping(sample_index)];
+    bank.set_instrument(at, instrument(zones)).expect("kept");
+    let (file, changes) = bank.to_vec().expect("written");
+    let sample = sample_index.get();
+    assert_eq!(changes, [Change::LoopUnmatched { sample }]);
+    let read = tutti_soundfont_file::parse(&file).expect("read");
+    let points: Vec<i16> = read.sample_data().points().take(100).collect();
+    assert_eq!(points, ramp(100));
+    assert_eq!(bank.match_loop_points(sample_index), Ok(true));
+    assert_eq!(bank.to_vec().expect("written").1, []);
 }

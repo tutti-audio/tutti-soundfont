@@ -6,8 +6,8 @@ use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_soundfont_file::{
     Bank, BankInfo, Change, Content, EncodeError, ExclusiveClass, InfoText, InstrumentGlobal,
-    InstrumentZone, KeyRange, Pcm, PcmSpan, RomSpan, SampleChannel, SampleGenerators, SampleIndex,
-    SampleMode, ValueGenerator, VelocityRange, Version,
+    InstrumentIndex, InstrumentZone, KeyRange, Pcm, PcmSpan, RomSpan, SampleChannel,
+    SampleGenerators, SampleIndex, SampleMode, ValueGenerator, VelocityRange, Version,
 };
 use tutti_soundfont_file_testing as testing;
 
@@ -347,16 +347,28 @@ fn a_stereo_pair_is_in_one_instrument() {
     let other_at = bank.push_instrument(other).expect("an instrument");
     assert_eq!(bank.to_vec().expect("written").1, unlinked);
 
-    // Both sides in one instrument: unlinking would change it.
+    // Both sides in one instrument: unlinking would change it, so the pair is written as it
+    // is and the side alone is listed, as are its two zones that one note sounds.
     let mut both = instrument(vec![zone(left), zone(right)]);
     both.name = name("other");
     bank.set_instrument(other_at, both).expect("in place");
+    let (file, changes) = bank.to_vec().expect("written");
+    let split = |instrument: InstrumentIndex, side: SampleIndex| Change::PairSplit {
+        instrument: instrument.get(),
+        sample: side.get(),
+    };
     assert_eq!(
-        bank.to_vec(),
-        Err(EncodeError::SplitPair {
-            instrument: at,
-            sample: right,
-        })
+        (written_links(&file), changes),
+        (
+            linked.to_vec(),
+            vec![
+                split(at, right),
+                Change::PairTwice {
+                    instrument: at.get(),
+                    sample: right.get(),
+                }
+            ]
+        )
     );
     bank.set_instrument(at, instrument(vec![zone(right), zone(left)]))
         .expect("in place");
@@ -429,7 +441,7 @@ fn a_pair_sounds_once_for_each_note() {
         zone.velocities = VelocityRange::new(velocity(velocities.0), velocity(velocities.1));
         zone
     };
-    let written = |bank: Bank| bank.to_vec().map(|_| ());
+    let written = |bank: Bank| bank.to_vec().expect("written").1;
     let (all, low, high) = ((0, 127), (0, 63), (64, 127));
 
     // Layers that meet no note twice, by key and by velocity.
@@ -442,7 +454,7 @@ fn a_pair_sounds_once_for_each_note() {
                 ranged(right, second.0, second.1),
             ]
         });
-        assert_eq!(written(bank), Ok(()));
+        assert_eq!(written(bank), []);
     }
     // One key and one velocity in common is enough.
     for second in [((63, 127), all), (all, (127, 127))] {
@@ -454,7 +466,7 @@ fn a_pair_sounds_once_for_each_note() {
             ]
         });
         assert!(
-            matches!(written(bank), Err(EncodeError::PairTwice { .. })),
+            matches!(written(bank)[..], [Change::PairTwice { .. }]),
             "{second:?}"
         );
     }
@@ -472,21 +484,21 @@ fn a_pair_sounds_once_for_each_note() {
         modulators: Vec::new(),
     });
     bank.set_instrument(at, layers.clone()).expect("in place");
-    assert_eq!(written(bank.clone()), Ok(()));
+    assert_eq!(written(bank.clone()), []);
     layers.global = None;
     bank.set_instrument(at, layers).expect("in place");
     assert_eq!(
         written(bank),
-        Err(EncodeError::PairTwice {
-            instrument: at,
-            sample: left
-        })
+        [Change::PairTwice {
+            instrument: at.get(),
+            sample: left.get(),
+        }]
     );
     // A mono sample may be layered on itself.
     let (mut bank, mono, at, _) = self::bank();
     bank.set_instrument(at, instrument(vec![zone(mono), zone(mono)]))
         .expect("in place");
-    assert_eq!(written(bank), Ok(()));
+    assert_eq!(written(bank), []);
 }
 
 /// The names a written file states in the chunk `id`, whose records have `size` bytes, the

@@ -39,7 +39,7 @@ sf2/6.2#3 | reader | required | §6.2 | covered | sm24 in a file older than 2.04
 sf2/6.2#4 | reader | required | §6.2 | covered | sm24 whose size is not half of smpl, rounded up to even, is ignored | reading: the size is the chunk's own, the extra byte of an odd half included
 sf2/6.2#5 | reader | required | §6.2 | covered | when sm24 is ignored the smpl data alone is what there is |
 sf2/6.3#1 | writer | required | §6.3 | covered | at least 8 valid points come before a loop start and after its end | applies to a header's loop and to one a zone's offsets give
-sf2/6.3#2 | writer | recommended | §6.3, §7.10 | covered | the four points on each side of the two equivalent loop points are identical | forced where the caller sets a loop or asks for it; a bank that was read keeps its points, and a loop that a zone's offsets move is left as the points are
+sf2/6.3#2 | writer | recommended | §6.3, §7.10 | covered | the four points on each side of the two equivalent loop points are identical | a header loop a zone plays whose points differ is written as it is and listed; reading keeps the points, and a loop that a zone's offsets move is left as the points are
 sf2/7.2#1 | reader | required | §7.2 | covered | phdr divides into 38-byte records with at least two records, or the file is refused |
 sf2/7.2#2 | reader | required | §7.2 | covered | preset bag indices are monotonic and the terminal one matches the pbag size |
 sf2/7.2#3 | reader | required | §7.2 | covered | a preset with no zone is ignored |
@@ -89,8 +89,8 @@ sf2/7.10#8 | reader | required | §7.10 | covered | the link of a mono sample is
 sf2/7.10#9 | reader | required | §7.10 | covered | the link of a left or right sample names the header of the opposite side |
 sf2/7.10#10 | reader | permitted | §7.10 | covered | orphaned samples do not reject the file |
 sf2/7.10#11 | writer | required | §7.10 | covered | a sample has at least 48 points, a loop at least 32, and 8 valid points lie each side of the loop | a written file never states a sample or loop that breaks them: a sample under 48 points and a loop a zone plays are refused, a header loop no zone plays is rewritten
-sf2/7.10#12 | writer | recommended | §7.10 | covered | both sides of a stereo pair are in the same instrument | a pair no instrument has both sides of is written as two mono samples, listed; one that an instrument has both of and another one is refused when written
-sf2/7.10#13 | writer | recommended | §7.10 | covered | no instrument can sound one stereo pair twice at once | a bank in which two zones of one side share a key and a velocity is refused when it is written
+sf2/7.10#12 | writer | recommended | §7.10 | covered | both sides of a stereo pair are in the same instrument | a pair no instrument has both sides of is written as two mono samples, listed; one that an instrument has both of and another one is written as it is and listed
+sf2/7.10#13 | writer | recommended | §7.10 | covered | no instrument can sound one stereo pair twice at once | a bank in which two zones of one side share a key and a velocity is written as it is and listed
 sf2/7.10#14 | writer | recommended | §7.10 | covered | a sample's rate lies between 400 and 50,000 Hz | advice about hardware: a rate outside the span is read, kept, listed and written as it is
 sf2/7.10#15 | writer | recommended | §7.2, §7.6, §7.10 | covered | presets, instruments and samples each have unique names, case told apart | a written file states a name of its own for the later of two, listed; a bank that was read keeps its names
 sf2/7.10#16 | reader | permitted | §7.10 | covered | a sample under the minimum lengths need not be played where artifact-free playback cannot be had | software plays any length: such a sample is read, kept and listed
