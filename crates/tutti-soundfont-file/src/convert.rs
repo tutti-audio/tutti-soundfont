@@ -6,12 +6,13 @@ use crate::content::{
     Content, Pcm, Points, RomSpan, Sample, SampleFault, check_length, check_loop,
 };
 use crate::error::ChunkId;
+use crate::generator::SampleGenerators;
 use crate::ignored::Ignored;
 use crate::info::Info;
 use crate::owned::{Bank, BankError, Slot, instrument_index, linked_to, played_loop, sample_index};
 use crate::sample::{PcmSpan, SampleChannel, SampleHeader, SampleSource};
 use crate::text::{InfoText, Text};
-use crate::zone::Instrument;
+use crate::zone::{Instrument, InstrumentZone};
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
 
@@ -72,6 +73,15 @@ pub enum Change {
         instrument: usize,
         /// Why.
         fault: BankError,
+    },
+    /// A zone is kept, and its address offsets (§8.1.2) start or end it outside its sample.
+    /// In the file read they reached other sample data; a written file holds each sample apart,
+    /// so what they reach there is not that data.
+    OffsetOutside {
+        /// The instrument's position.
+        instrument: usize,
+        /// The zone among those that are not global.
+        zone: usize,
     },
     /// A preset zone is left out with the instrument it names.
     PresetZone {
@@ -238,6 +248,25 @@ fn match_loops(sf2: &Sf2<'_>, bank: &mut Bank, changes: &mut Vec<Change>) {
     }
 }
 
+/// Whether the address offsets of a zone start or end it outside its sample, when that sample
+/// is in the file. A ROM sample's addresses stay the ROM's, so nothing is lost for one.
+fn reaches_outside(bank: &Bank, global: Option<&SampleGenerators>, zone: &InstrumentZone) -> bool {
+    let Some(sample) = bank.sample(zone.sample) else {
+        return false;
+    };
+    let Content::Pcm(pcm) = &sample.content else {
+        return false;
+    };
+    let length = pcm.points().len() as i64;
+    let offset = |field: fn(&SampleGenerators) -> Option<i16>| {
+        let stated = field(&zone.sample_generators).or_else(|| global.and_then(field));
+        i64::from(stated.unwrap_or(0))
+    };
+    let start = offset(|g| g.start) + 32_768 * offset(|g| g.start_coarse);
+    let end = length + offset(|g| g.end) + 32_768 * offset(|g| g.end_coarse);
+    [start, end].iter().any(|at| !(0..=length).contains(at))
+}
+
 fn instruments(sf2: &Sf2<'_>, bank: &mut Bank, changes: &mut Vec<Change>) {
     for (at, read) in sf2.instruments().iter().enumerate() {
         let mut instrument = Instrument {
@@ -251,7 +280,16 @@ fn instruments(sf2: &Sf2<'_>, bank: &mut Bank, changes: &mut Vec<Change>) {
             alone.zones.clear();
             alone.zones.push(zone.clone());
             match bank.check_instrument(&alone, Some(instrument_index(at))) {
-                Ok(()) => instrument.zones.push(zone.clone()),
+                Ok(()) => {
+                    let global = read.global.as_ref().map(|g| &g.sample_generators);
+                    if reaches_outside(bank, global, zone) {
+                        changes.push(Change::OffsetOutside {
+                            instrument: at,
+                            zone: number,
+                        });
+                    }
+                    instrument.zones.push(zone.clone());
+                }
                 Err(fault) => changes.push(Change::Zone {
                     instrument: at,
                     zone: number,

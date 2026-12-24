@@ -5,9 +5,9 @@ use tutti_buffers::I24;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_soundfont_file::{
-    Bank, Content, Controller, Curve, Destination, Direction, ExclusiveClass, InfoText, Instrument,
-    InstrumentGlobal, InstrumentZone, KeyRange, Modulator, ModulatorIndex, Name, Pcm, PcmSpan,
-    Points, Polarity, Preset, PresetGlobal, PresetZone, RomSpan, Sample, SampleGenerators,
+    Bank, Change, Content, Controller, Curve, Destination, Direction, ExclusiveClass, InfoText,
+    Instrument, InstrumentGlobal, InstrumentZone, KeyRange, Modulator, ModulatorIndex, Name, Pcm,
+    PcmSpan, Points, Polarity, Preset, PresetGlobal, PresetZone, RomSpan, Sample, SampleGenerators,
     SampleIndex, SampleMode, Source, SourceController, Transform, ValueGenerator, ValueGenerators,
     VelocityRange, Version, parse,
 };
@@ -21,7 +21,12 @@ fn fixed_point(bank: &Bank) -> Bank {
     let read = parse(&first).expect("a written file is read");
     assert_eq!(read.ignored(), []);
     let (again, changes) = Bank::from_sf2(&read, text("fallback"));
-    assert_eq!(changes, []);
+    // A bank may move a zone's start or end outside its sample: that is listed, and kept.
+    let other: Vec<_> = changes
+        .iter()
+        .filter(|change| !matches!(change, Change::OffsetOutside { .. }))
+        .collect();
+    assert!(other.is_empty(), "{other:?}");
     assert!(
         again.to_vec().expect("written again") == first,
         "the second file differs from the first"

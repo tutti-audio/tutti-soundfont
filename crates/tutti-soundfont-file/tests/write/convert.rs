@@ -257,3 +257,24 @@ fn a_zone_that_plays_a_refused_loop_is_left_out() {
         }]
     );
 }
+
+#[test]
+fn a_zone_whose_offsets_leave_its_sample_is_listed() {
+    // Operators 0 and 1 move the start and the end of the 48 points, 4 and 12 in 32,768s.
+    let outside = [(0, -1), (0, 49), (1, 1), (1, -49), (4, 1), (12, 1)];
+    let inside = [(0, 48), (1, -48), (2, -100)];
+    for (cases, listed) in [(&outside[..], true), (&inside[..], false)] {
+        for &(operator, value) in cases {
+            let mut file = File::default();
+            file.instruments[0].zones = vec![zone([amount(operator, value), sample(0)])];
+            let (bank, changes) = convert(&file);
+            let expected = Change::OffsetOutside {
+                instrument: 0,
+                zone: 0,
+            };
+            let expected = if listed { vec![expected] } else { Vec::new() };
+            assert_eq!(changes, expected, "{operator} {value}");
+            assert_eq!(bank.instruments().count(), 1);
+        }
+    }
+}
