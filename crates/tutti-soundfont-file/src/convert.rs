@@ -3,22 +3,20 @@
 use crate::bank::Sf2;
 use crate::bank_info::BankInfo;
 use crate::content::{
-    Content, Pcm, Points, RomSpan, Sample, SampleFault, check_length, check_loop,
+    Block, Content, Pcm, Points, RomSpan, Sample, SampleFault, check_length, check_loop,
 };
 use crate::error::ChunkId;
 use crate::generator::SampleGenerators;
 use crate::ignored::Ignored;
 use crate::info::Info;
 use crate::owned::{Bank, BankError, Slot, instrument_index, linked_to, played_loop, sample_index};
-use crate::sample::{PcmSpan, SampleChannel, SampleHeader, SampleSource};
+use crate::sample::{Name, PcmSpan, SampleChannel, SampleHeader, SampleSource};
 use crate::text::{InfoText, Text};
 use crate::zone::{Instrument, InstrumentZone};
 use alloc::vec::Vec;
 use core::num::NonZeroU32;
-
-/// The most points the samples of a bank have together: a file's sizes are 32-bit, and each
-/// point is at least two bytes.
-const MOST_POINTS: u64 = (u32::MAX / 2) as u64;
+use core::ops::Range;
+use tutti_midi1::channel_voice::NoteNumber;
 
 /// One thing [`Bank::from_sf2`] could not carry over as it was. A position is one in the
 /// parsed bank's lists, and the same one in the [`Bank`], which keeps the place of what it
@@ -141,64 +139,142 @@ fn info(read: &Info<'_>, name: InfoText<255>, changes: &mut Vec<Change>) -> Bank
     info
 }
 
-/// The sample data points of a header whose points are in the file.
-fn pcm(sf2: &Sf2<'_>, span: PcmSpan, total: &mut u64) -> Result<Pcm, SampleFault> {
-    let data = sf2.sample_data();
+/// Where a sample that is kept has its points: the file's sample data, or the ROM.
+enum Kept {
+    Pcm {
+        /// The points of the file's sample data.
+        data: Range<usize>,
+        /// The loop, counted from the first of them.
+        range: Range<u32>,
+    },
+    Rom(RomSpan),
+}
+
+/// A header that a bank can hold, before its points are copied.
+struct Header {
+    name: Name,
+    kept: Kept,
+    rate: NonZeroU32,
+    original_key: Option<NoteNumber>,
+    correction: i8,
+    channel: SampleChannel,
+}
+
+/// The points and the loop of a header whose points are in the file.
+fn pcm(sf2: &Sf2<'_>, span: PcmSpan) -> Result<Kept, SampleFault> {
     let at = |point: u32| usize::try_from(point).map_err(|_| SampleFault::Bounds);
     let (start, end) = (at(span.start)?, at(span.end)?);
-    if start > end || end > data.frames().get() {
+    if start > end || end > sf2.sample_data().frames().get() {
         return Err(SampleFault::Bounds);
-    }
-    // Headers may share points, and each sample gets its own copy.
-    let points = (end - start) as u64;
-    if *total + points > MOST_POINTS {
-        return Err(SampleFault::Long);
     }
     let relative = |point: u32, fault| point.checked_sub(span.start).ok_or(fault);
     let range = relative(span.loop_start, SampleFault::LoopStart)?
         ..relative(span.loop_end, SampleFault::LoopLength)?;
-    // Refused before a copy is made, so a header that is not kept costs nothing.
     check_length(end - start)?;
     check_loop((end - start) as i64, range.start.into(), range.end.into())?;
-    let points = match data.wide_range(start..end) {
-        Some(wide) => Points::Wide(wide),
-        None => Points::Short(data.short_range(start..end)),
-    };
-    let pcm = Pcm::new(points)?.with_range(range)?;
-    *total += (end - start) as u64;
-    Ok(pcm)
+    Ok(Kept::Pcm {
+        data: start..end,
+        range,
+    })
 }
 
-fn sample(
-    sf2: &Sf2<'_>,
-    header: &SampleHeader,
-    has_rom: bool,
-    total: &mut u64,
-) -> Result<Slot, SampleFault> {
+fn header(sf2: &Sf2<'_>, header: &SampleHeader, has_rom: bool) -> Result<Header, SampleFault> {
     let SampleSource::Pcm(span) = header.source else {
         return Err(SampleFault::Compressed);
     };
     let kind = header.kind.ok_or(SampleFault::UndefinedType)?;
-    let content = if kind.rom {
+    let kept = if kind.rom {
         if !has_rom {
             return Err(SampleFault::NoRom);
         }
-        Content::Rom(RomSpan::new(span)?)
+        Kept::Rom(RomSpan::new(span)?)
     } else {
-        Content::Pcm(pcm(sf2, span, total)?)
+        pcm(sf2, span)?
     };
     // Both are whole numbers: the header states a 32-bit rate and a signed byte of cents.
     let rate = NonZeroU32::new(header.rate.get() as u32).ok_or(SampleFault::Bounds)?;
-    Ok(Slot {
-        sample: Sample {
-            name: header.name,
-            content,
-            rate,
-            original_key: (!header.unpitched).then_some(header.original_key),
-            correction: header.correction.get() as i8,
-        },
+    Ok(Header {
+        name: header.name,
+        kept,
+        rate,
+        original_key: (!header.unpitched).then_some(header.original_key),
+        correction: header.correction.get() as i8,
         channel: kind.channel,
     })
+}
+
+/// The sample data the kept headers name, each point copied once: ranges that overlap are
+/// copied as one block, so the whole is no longer than the file's sample data.
+fn blocks(sf2: &Sf2<'_>, headers: &[Option<Header>]) -> Vec<(usize, Block)> {
+    let mut ranges: Vec<_> = headers
+        .iter()
+        .flatten()
+        .filter_map(|header| match &header.kept {
+            Kept::Pcm { data, .. } => Some((data.start, data.end)),
+            Kept::Rom(_) => None,
+        })
+        .collect();
+    ranges.sort_unstable();
+    let mut merged: Vec<(usize, usize)> = Vec::new();
+    for (start, end) in ranges {
+        match merged.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => merged.push((start, end)),
+        }
+    }
+    let data = sf2.sample_data();
+    merged
+        .into_iter()
+        .map(|(start, end)| {
+            let points = match data.wide_range(start..end) {
+                Some(wide) => Points::Wide(wide),
+                None => Points::Short(data.short_range(start..end)),
+            };
+            (start, points.into())
+        })
+        .collect()
+}
+
+/// The sample of each header that is kept, at its place.
+fn samples(sf2: &Sf2<'_>, has_rom: bool, changes: &mut Vec<Change>) -> Vec<Option<Slot>> {
+    let headers: Vec<_> = sf2
+        .samples()
+        .iter()
+        .enumerate()
+        .map(|(at, read)| {
+            header(sf2, read, has_rom)
+                .map_err(|fault| changes.push(Change::Sample { sample: at, fault }))
+                .ok()
+        })
+        .collect();
+    let blocks = blocks(sf2, &headers);
+    headers
+        .into_iter()
+        .map(|header| {
+            let header = header?;
+            let content = match header.kept {
+                Kept::Rom(rom) => Content::Rom(rom),
+                Kept::Pcm { data, range } => {
+                    // Every range lies in one block: the last that starts no later than it.
+                    let after = blocks.partition_point(|(start, _)| *start <= data.start);
+                    let (start, block) = &blocks[after - 1];
+                    let length = data.len() as u32;
+                    let first = data.start - start;
+                    Content::Pcm(Pcm::view(block.clone(), first, length, range))
+                }
+            };
+            Some(Slot {
+                sample: Sample {
+                    name: header.name,
+                    content,
+                    rate: header.rate,
+                    original_key: header.original_key,
+                    correction: header.correction,
+                },
+                channel: header.channel,
+            })
+        })
+        .collect()
 }
 
 /// Makes mono each sample whose link cannot be written.
@@ -257,7 +333,7 @@ fn reaches_outside(bank: &Bank, global: Option<&SampleGenerators>, zone: &Instru
     let Content::Pcm(pcm) = &sample.content else {
         return false;
     };
-    let length = pcm.points().len() as i64;
+    let length = i64::from(pcm.length());
     let offset = |field: fn(&SampleGenerators) -> Option<i16>| {
         let stated = field(&zone.sample_generators).or_else(|| global.and_then(field));
         i64::from(stated.unwrap_or(0))
@@ -361,13 +437,7 @@ impl Bank {
         let has_rom = info.rom.is_some();
         let mut bank = Self::new(info.name.clone());
         bank.info = info;
-        let mut total = 0;
-        for (at, header) in sf2.samples().iter().enumerate() {
-            let slot = sample(sf2, header, has_rom, &mut total)
-                .map_err(|fault| changes.push(Change::Sample { sample: at, fault }))
-                .ok();
-            bank.samples.push(slot);
-        }
+        bank.samples = samples(sf2, has_rom, &mut changes);
         relink(&mut bank.samples, &mut changes);
         match_loops(sf2, &mut bank, &mut changes);
         instruments(sf2, &mut bank, &mut changes);

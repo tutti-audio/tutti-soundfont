@@ -2,7 +2,9 @@
 //! minimum lengths of §7.10.
 
 use crate::sample::{Name, PcmSpan};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
+use core::fmt;
 use core::num::NonZeroU32;
 use core::ops::Range;
 use tutti_buffers::I24;
@@ -118,11 +120,63 @@ fn around(range: &Range<u32>) -> Range<usize> {
     start - MATCHED..start + MATCHED + 1
 }
 
+/// A sample's points as they are read: its own, in three runs, the middle one standing in for
+/// the points around the loop's end when those are forced to copy the ones around its start.
+fn runs<'a, T>(own: &'a [T], range: &Range<u32>, forced: bool) -> [&'a [T]; 3] {
+    if !forced {
+        return [own, &[], &[]];
+    }
+    let from = around(range);
+    let to = range.end as usize - MATCHED;
+    let after = to + from.len();
+    [&own[..to], &own[from], &own[after..]]
+}
+
 fn matched<T: PartialEq>(points: &[T], range: &Range<u32>) -> bool {
     let from = around(range);
     let to = range.end as usize - MATCHED;
     let length = from.len();
     points[from] == points[to..to + length]
+}
+
+/// A block of sample points, which several samples may view.
+#[derive(Clone)]
+pub(crate) enum Block {
+    Short(Arc<[i16]>),
+    Wide(Arc<[I24]>),
+}
+
+impl Block {
+    /// How many points the block has.
+    pub(crate) fn len(&self) -> usize {
+        match self {
+            Self::Short(points) => points.len(),
+            Self::Wide(points) => points.len(),
+        }
+    }
+
+    /// Where the block is in memory, which tells one block from another.
+    pub(crate) fn address(&self) -> usize {
+        match self {
+            Self::Short(points) => points.as_ptr() as usize,
+            Self::Wide(points) => points.as_ptr() as usize,
+        }
+    }
+}
+
+impl From<Points> for Block {
+    fn from(points: Points) -> Self {
+        match points {
+            Points::Short(points) => Self::Short(points.into()),
+            Points::Wide(points) => Self::Wide(points.into()),
+        }
+    }
+}
+
+/// The points of one sample, in the runs they are read in.
+pub(crate) enum Runs<'a> {
+    Short([&'a [i16]; 3]),
+    Wide([&'a [I24]; 3]),
 }
 
 /// The points of a sample that the file holds, and its loop: at least 48 points, a loop of at
@@ -142,13 +196,64 @@ fn matched<T: PartialEq>(points: &[T], range: &Range<u32>) -> bool {
 /// assert_eq!(Pcm::new(vec![0_i16; 47]), Err(SampleFault::Short));
 /// # Ok::<(), SampleFault>(())
 /// ```
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// A `Pcm` views its points where they are kept, so samples of one bank that were read from the
+/// same sample data share it, and a clone copies no points. Forcing the points around a loop
+/// changes what this sample reads there and nothing else.
+#[derive(Clone)]
 pub struct Pcm {
-    points: Points,
+    block: Block,
+    /// The sample's first point in the block, and how many it has.
+    first: usize,
+    length: u32,
     range: Range<u32>,
+    /// Whether the points around the loop's end read as copies of those around its start.
+    forced: bool,
+}
+
+impl PartialEq for Pcm {
+    /// Two samples are equal when they read the same points at the same width and have the same
+    /// loop, however they keep them.
+    fn eq(&self, other: &Self) -> bool {
+        self.range == other.range
+            && self.length == other.length
+            && match (self.runs(), other.runs()) {
+                (Runs::Short(a), Runs::Short(b)) => {
+                    a.iter().copied().flatten().eq(b.iter().copied().flatten())
+                }
+                (Runs::Wide(a), Runs::Wide(b)) => {
+                    a.iter().copied().flatten().eq(b.iter().copied().flatten())
+                }
+                _ => false,
+            }
+    }
+}
+
+impl Eq for Pcm {}
+
+impl fmt::Debug for Pcm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Pcm")
+            .field("length", &self.length)
+            .field("loop_range", &self.range)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Pcm {
+    /// The sample of the `length` points at `first` of `block`, with the loop `range`, its points
+    /// read as they are. The caller has checked the length and the loop, and that the points are
+    /// in the block.
+    pub(crate) fn view(block: Block, first: usize, length: u32, range: Range<u32>) -> Self {
+        Self {
+            block,
+            first,
+            length,
+            range,
+            forced: false,
+        }
+    }
+
     /// A sample with no loop set: its header states the widest loop it may have, 8 points in
     /// from each end, and the points are kept as they are. A zone cannot loop it until
     /// [`looped`](Self::looped) has set a loop, unless its points already match.
@@ -161,14 +266,16 @@ impl Pcm {
         let points = points.into();
         let length = check_length(points.len())?;
         let margin = LEAST_MARGIN as u32;
-        Ok(Self {
-            points,
-            range: margin..length - margin,
-        })
+        Ok(Self::view(
+            points.into(),
+            0,
+            length,
+            margin..length - margin,
+        ))
     }
 
     /// The sample with the loop `range`, and its points made to match: the four on each side of
-    /// the loop's end, and the point at it, become copies of those at its start, as §6.3 and
+    /// the loop's end, and the point at it, read as copies of those at its start, as §6.3 and
     /// §7.10 have them forced.
     ///
     /// # Errors
@@ -181,34 +288,50 @@ impl Pcm {
         Ok(self)
     }
 
-    /// The loop points a file states for a sample that nothing loops: checked against the minimum
-    /// lengths, the points left as they are.
-    pub(crate) fn with_range(mut self, range: Range<u32>) -> Result<Self, SampleFault> {
-        self.set_range(range)?;
-        Ok(self)
-    }
-
     fn set_range(&mut self, range: Range<u32>) -> Result<(), SampleFault> {
-        let length = self.points.len() as i64;
-        check_loop(length, range.start.into(), range.end.into())?;
+        check_loop(self.length.into(), range.start.into(), range.end.into())?;
         self.range = range;
         Ok(())
     }
 
-    /// Makes the points around the loop's end copies of those around its start.
+    /// Makes the points around the loop's end read as copies of those around its start.
     pub(crate) fn force(&mut self) {
-        let from = around(&self.range);
-        let to = self.range.end as usize - MATCHED;
-        match &mut self.points {
-            Points::Short(points) => points.copy_within(from, to),
-            Points::Wide(points) => points.copy_within(from, to),
+        self.forced = true;
+    }
+
+    /// The points kept for this sample, before any are forced.
+    fn own(&self) -> Range<usize> {
+        self.first..self.first + self.length as usize
+    }
+
+    /// The points as they are read, without copying them.
+    pub(crate) fn runs(&self) -> Runs<'_> {
+        match &self.block {
+            Block::Short(points) => {
+                Runs::Short(runs(&points[self.own()], &self.range, self.forced))
+            }
+            Block::Wide(points) => Runs::Wide(runs(&points[self.own()], &self.range, self.forced)),
         }
     }
 
-    /// The points.
+    /// The block the points are a part of.
+    pub(crate) fn block(&self) -> &Block {
+        &self.block
+    }
+
+    /// How many points the sample has.
     #[must_use]
-    pub fn points(&self) -> &Points {
-        &self.points
+    pub fn length(&self) -> u32 {
+        self.length
+    }
+
+    /// A copy of the points, as a file of this sample holds them.
+    #[must_use]
+    pub fn points(&self) -> Points {
+        match self.runs() {
+            Runs::Short(runs) => Points::Short(runs.concat()),
+            Runs::Wide(runs) => Points::Wide(runs.concat()),
+        }
     }
 
     /// The loop, from its first point to the point past its last.
@@ -220,10 +343,11 @@ impl Pcm {
     /// Whether the points around the loop's two ends are identical (§6.3).
     #[must_use]
     pub fn is_matched(&self) -> bool {
-        match &self.points {
-            Points::Short(points) => matched(points, &self.range),
-            Points::Wide(points) => matched(points, &self.range),
-        }
+        self.forced
+            || match &self.block {
+                Block::Short(points) => matched(&points[self.own()], &self.range),
+                Block::Wide(points) => matched(&points[self.own()], &self.range),
+            }
     }
 }
 
@@ -292,7 +416,7 @@ impl Sample {
     pub(crate) fn length_and_loop(&self) -> (i64, i64, i64) {
         match &self.content {
             Content::Pcm(pcm) => (
-                pcm.points.len() as i64,
+                pcm.length.into(),
                 pcm.range.start.into(),
                 pcm.range.end.into(),
             ),

@@ -29,7 +29,7 @@ fn a_sound_bank_needs_no_change() {
     let (bank, changes) = convert(&File::default());
     assert_eq!(changes, []);
     assert_eq!(bank.info().name.as_str(), "test");
-    assert_eq!(pcm(&bank, 0).points(), &Points::Short((1..=48).collect()));
+    assert_eq!(pcm(&bank, 0).points(), Points::Short((1..=48).collect()));
     assert_eq!(pcm(&bank, 0).loop_range(), 8..40);
     let (_, first) = bank.samples().next().expect("a sample");
     assert_eq!(first.original_key.map(|k| k.get()), Some(60));
@@ -277,4 +277,78 @@ fn a_zone_whose_offsets_leave_its_sample_is_listed() {
             assert_eq!(bank.instruments().count(), 1);
         }
     }
+}
+
+/// `count` headers of looped zones over `smpl`, each starting `step` points after the one
+/// before, up to the end.
+fn many_headers(count: u16, step: u32, frames: u32) -> File {
+    let points = (0..frames).flat_map(|n| (n as i16).to_le_bytes());
+    let mut file = File {
+        smpl: Some(points.collect()),
+        ..File::default()
+    };
+    file.samples = (0..count)
+        .map(|n| {
+            let start = u32::from(n) * step;
+            // Each header has a loop of its own.
+            let loop_start = start + 8 + u32::from(n) % 100;
+            Sample {
+                points: [start, frames, loop_start, frames - 8],
+                ..Sample::default()
+            }
+        })
+        .collect();
+    file.instruments[0].zones = (0..count)
+        .map(|n| zone([amount(54, 1), sample(n as i16)]))
+        .collect();
+    file
+}
+
+#[test]
+fn headers_over_one_range_share_one_copy_of_it() {
+    // The same range, and ranges that only overlap.
+    for step in [0, 2] {
+        let (bank, changes) = convert(&many_headers(1_000, step, 4_096));
+        let matched = changes
+            .iter()
+            .filter(|c| matches!(c, Change::LoopMatched { .. }));
+        assert_eq!((matched.count(), changes.len()), (1_000, 1_000));
+        assert_eq!(bank.samples().count(), 1_000);
+        assert_eq!(bank.stored_points(), 4_096, "step {step}");
+    }
+}
+
+/// Spec: sf2/6.3#2
+#[test]
+fn a_loop_forced_on_shared_points_is_that_samples_alone() {
+    let (bank, _) = convert(&many_headers(3, 0, 200));
+    let points = |at| match pcm(&bank, at).points() {
+        Points::Short(points) => points,
+        Points::Wide(_) => panic!("16-bit points"),
+    };
+    let ramp: Vec<i16> = (0..200).collect();
+    for at in 0..3 {
+        // The loop runs from 8 + at to 192.
+        let mut expected = ramp.clone();
+        expected.copy_within(4 + at..13 + at, 188);
+        assert_eq!(points(at), expected, "sample {at}");
+    }
+}
+
+#[test]
+fn ranges_apart_are_kept_apart() {
+    let points = (0..400_i16).flat_map(i16::to_le_bytes);
+    let samples = [0, 300].map(|start| Sample {
+        points: [start, start + 100, start + 8, start + 92],
+        ..Sample::default()
+    });
+    let file = File {
+        smpl: Some(points.collect()),
+        samples: samples.to_vec(),
+        ..File::default()
+    };
+    let (bank, changes) = convert(&file);
+    assert_eq!(changes, []);
+    assert_eq!(bank.stored_points(), 200);
+    assert_eq!(pcm(&bank, 1).points(), Points::Short((300..400).collect()));
 }

@@ -12,7 +12,7 @@ use tutti_soundfont_file::{
     Version,
 };
 
-fn short(pcm: &Pcm) -> &[i16] {
+fn short(pcm: &Pcm) -> Vec<i16> {
     match pcm.points() {
         Points::Short(points) => points,
         Points::Wide(_) => panic!("16-bit points"),

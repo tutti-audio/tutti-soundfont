@@ -1,6 +1,6 @@
 //! A [`Bank`] as the bytes of a file (§3 to §7), version 2.04.
 
-use crate::content::{Content, Pcm, Points};
+use crate::content::{Content, Pcm, Runs};
 use crate::generator::{KeyRange, SampleGenerators, SampleMode, ValueGenerators, VelocityRange};
 use crate::modulator::Modulator;
 use crate::owned::{Bank, Slot, linked_to};
@@ -266,7 +266,7 @@ fn sample_headers(slots: &[Option<Slot>]) -> (Vec<u8>, u64) {
                 // A position past 32 bits makes `smpl` too large, which is refused.
                 let at = |point: u64| (next + point) as u32;
                 let range = pcm.loop_range();
-                let length = pcm.points().len() as u64;
+                let length = u64::from(pcm.length());
                 let span = PcmSpan {
                     start: at(0),
                     end: at(length),
@@ -386,14 +386,14 @@ impl Plan<'_> {
             out.put(b"smpl")?;
             out.put(&size(high))?;
             for pcm in &self.samples {
-                match pcm.points() {
-                    Points::Short(points) => {
-                        for point in points {
+                match pcm.runs() {
+                    Runs::Short(runs) => {
+                        for point in runs.into_iter().flatten() {
                             out.put(&point.to_le_bytes())?;
                         }
                     }
-                    Points::Wide(points) => {
-                        for point in points {
+                    Runs::Wide(runs) => {
+                        for point in runs.into_iter().flatten() {
                             let [_, mid, top] = point.to_le_bytes();
                             out.put(&[mid, top])?;
                         }
@@ -406,14 +406,14 @@ impl Plan<'_> {
             out.put(b"sm24")?;
             out.put(&size(low))?;
             for pcm in &self.samples {
-                match pcm.points() {
-                    Points::Short(points) => {
-                        for _ in points {
+                match pcm.runs() {
+                    Runs::Short(runs) => {
+                        for _ in runs.into_iter().flatten() {
                             out.put(&[0])?;
                         }
                     }
-                    Points::Wide(points) => {
-                        for point in points {
+                    Runs::Wide(runs) => {
+                        for point in runs.into_iter().flatten() {
                             out.put(&point.to_le_bytes()[..1])?;
                         }
                     }
@@ -559,7 +559,7 @@ impl Bank {
             .collect();
         let wide = samples
             .iter()
-            .any(|pcm| matches!(pcm.points(), Points::Wide(_)));
+            .any(|pcm| matches!(pcm.runs(), Runs::Wide(_)));
         let plan = Plan {
             info: info(self)?,
             pdta,
