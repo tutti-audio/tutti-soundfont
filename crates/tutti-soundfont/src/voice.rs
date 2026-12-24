@@ -302,6 +302,11 @@ fn amplitude(centibels: f64) -> f64 {
 ///
 /// Nothing is allocated after [`new`](Self::new), which allocates nothing either.
 ///
+/// A voice whose volume envelope has come down to a silent sustain has not ended: the sustain
+/// (§8.1.2, generator 37) is a real-time parameter (§8.1.3), so a modulator or an NRPN may raise
+/// it and the note is heard again. Its [`level`](Self::level) is 0 meanwhile, and a host that
+/// is short of voices takes it first.
+///
 /// # Readings of the specification
 ///
 /// - The sample is read with a cubic Hermite interpolation: §9.7 asks only for a reading that

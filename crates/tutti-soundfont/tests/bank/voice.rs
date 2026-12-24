@@ -5,9 +5,12 @@
 use core::f64::consts::PI;
 
 use assert_no_alloc::assert_no_alloc;
+use tutti_midi1::U14;
+use tutti_midi1::parameter_number::Nrpn;
 use tutti_soundfont::{Bank, Glide, Mix, Outputs, RegionId, Strike, Voice, VoiceSettings};
 use tutti_soundfont_file_testing::{Generator, Sample, amount, zone};
 use tutti_ump::controller_state::ControllerState;
+use tutti_ump::midi2::ControlValue;
 use tutti_units::{Amplitude, Bipolar, Cents, Normalized, SampleRate, Seconds};
 
 use crate::modulators::{channel, send, u7};
@@ -312,6 +315,31 @@ fn the_volume_envelope_takes_its_times() {
     near(after[(release * 0.5) as usize] / 0.25, db(-62.0), 0.01);
     assert!(voice.is_ended());
     assert_eq!(after[23_999], 0.0);
+}
+
+/// A sustain of 100 dB is silence that the voice stays at, at level 0, and an NRPN that takes
+/// 500 cB off the sustain brings the note back.
+///
+/// Spec: sf2/9.5#20
+#[test]
+fn a_voice_at_a_silent_sustain_goes_on_at_level_zero() {
+    let mut generators = instant();
+    generators.extend([amount(DECAY_VOL, -1200), amount(SUSTAIN_VOL, 1000)]);
+    let bank = constant(generators);
+    let mut channel = channel();
+    let mut voice = started(&bank, 60, &channel);
+    // The decay takes 24000 frames.
+    let [dry, ..] = render_with(&mut voice, &bank, &channel, 48_000, 0.0, Mix::default());
+    assert_eq!(dry[47_999], 0.0);
+    assert!(!voice.is_ended());
+    assert_eq!(voice.level().get(), 0.0);
+
+    let nrpn = Nrpn::new(u7(120), u7(SUSTAIN_VOL as u8));
+    let data = U14::new(8192 - 500).unwrap();
+    channel.set_assignable(nrpn, ControlValue::from(data));
+    let [dry, ..] = render_with(&mut voice, &bank, &channel, 48_000, 0.0, Mix::default());
+    near(dry[47_999], 0.25 * db(-50.0), 1e-9);
+    near(voice.level().get(), db(-50.0), 1e-9);
 }
 
 /// Spec: sf2/9.1.7#6
