@@ -25,7 +25,8 @@ of the table that is not at its crate's level.
 
 Both crates build for `thumbv7em-none-eabihf`, a target with no 64-bit atomics and no std, with `sf3` and without it. CI checks it.
 The `std` feature of `tutti-soundfont-file`, off by default, is the one that needs std: it adds the
-doors over `std::io`.
+doors over `std::io`. Its `sf3` feature, off by default too, encodes samples as Ogg Vorbis and
+needs no std.
 
 ## The specification
 

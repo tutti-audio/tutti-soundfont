@@ -17,12 +17,16 @@ workspace = true
 [features]
 # `Bank::read` and `Bank::write`, over `std::io`.
 std = []
+# `Pcm::compress`, which encodes a sample as Ogg Vorbis for a version 3 (SF3) bank. Keeping and
+# writing the compressed samples of a bank that was read needs no feature.
+sf3 = ["dep:tutti-vorbis"]
 
 [dependencies]
 thiserror = { workspace = true }
 tutti-buffers = { workspace = true }
 tutti-midi1 = { workspace = true }
 tutti-units = { workspace = true }
+tutti-vorbis = { workspace = true, optional = true }
 
 [dev-dependencies]
 tutti-soundfont-file-testing = { workspace = true }

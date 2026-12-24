@@ -9,8 +9,9 @@ use core::ops::Range;
 ///
 /// [`Bank::from_sf2`](crate::Bank::from_sf2) makes one of a compressed sample that was read, and
 /// a written file holds its [`bytes`](Self::bytes) as they are, so a sample that is not changed
-/// is not encoded again. Its audio cannot be changed: to change it, decode the bytes with an
-/// Ogg Vorbis decoder, make a [`Pcm`](crate::Pcm) of the result and compress that.
+/// is not encoded again. `Pcm::compress`, with the `sf3` feature, makes one by encoding. Its
+/// audio cannot be changed: to change it, decode the bytes with an Ogg Vorbis decoder, make a
+/// [`Pcm`](crate::Pcm) of the result and compress that.
 ///
 /// Like a [`Pcm`](crate::Pcm), it has at least 48 points and 8 before and after a loop of at
 /// least 32. That the points around the two ends of the loop be identical (§6.3) cannot be

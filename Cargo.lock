@@ -354,6 +354,7 @@ dependencies = [
  "tutti-midi1",
  "tutti-soundfont-file-testing",
  "tutti-units",
+ "tutti-vorbis",
 ]
 
 [[package]]

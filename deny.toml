@@ -36,7 +36,7 @@ allow-git = [
     "https://github.com/tutti-audio/tutti-buffers",
     "https://github.com/tutti-audio/tutti-midi-spec",
     "https://github.com/tutti-audio/tutti-dsp",
-    # `tutti-vorbis`, for the `sf3` feature of `tutti-soundfont`.
+    # `tutti-vorbis`, for the `sf3` features.
     "https://github.com/tutti-audio/tutti-audio-formats",
     # `tutti-units` takes `tutti-rt-metrics` from here.
     "https://github.com/tutti-audio/tutti-rt",

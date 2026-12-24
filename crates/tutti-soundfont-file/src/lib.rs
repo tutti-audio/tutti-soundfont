@@ -3,7 +3,8 @@
 //!
 //! [`parse`] takes the bytes of a whole file and answers an [`Sf2`] or a [`ParseError`]. The
 //! crate opens no file and does no synthesis. It is `no_std` with `alloc`; the `std` feature, off
-//! by default, adds `Bank::read` and `Bank::write` over `std::io`.
+//! by default, adds `Bank::read` and `Bank::write` over `std::io`, and the `sf3` feature the
+//! encoding of samples.
 //!
 //! "SoundFont" is a trademark registered to E-mu Systems, Inc.
 //!
@@ -40,7 +41,8 @@
 //! nothing: what a bank cannot hold is left out and listed by [`Change`].
 //!
 //! A compressed sample is a [`Stream`], the Ogg Vorbis bytes of it. One that was read is kept
-//! as it is and written byte for byte, never encoded again. A bank with such a sample is written
+//! as it is and written byte for byte, never encoded again. The `sf3` feature, off by default, adds
+//! `Pcm::compress`, which encodes a sample's points at a quality the caller chooses. A bank with such a sample is written
 //! as a version 3.4 file, and one with none as version 2.04.
 //!
 //! Where the specification words a rule of a file being written as a requirement, a [`Bank`]
@@ -86,6 +88,8 @@ extern crate std;
 
 mod bank;
 mod bank_info;
+#[cfg(feature = "sf3")]
+mod compress;
 mod content;
 mod convert;
 mod error;
@@ -131,6 +135,9 @@ pub use sample::{
 pub use sample_data::SampleData;
 pub use stream::Stream;
 pub use text::{InfoText, Text, TextError};
+#[cfg(feature = "sf3")]
+#[cfg_attr(docsrs, doc(cfg(feature = "sf3")))]
+pub use tutti_vorbis::Quality;
 pub use write::EncodeError;
 pub use zone::{
     Instrument, InstrumentGlobal, InstrumentIndex, InstrumentZone, Preset, PresetGlobal,

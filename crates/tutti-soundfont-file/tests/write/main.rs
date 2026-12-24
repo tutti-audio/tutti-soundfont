@@ -3,6 +3,8 @@
 mod builder;
 mod compressed;
 mod convert;
+#[cfg(feature = "sf3")]
+mod encode;
 mod layout;
 mod round_trip;
 #[cfg(feature = "std")]
