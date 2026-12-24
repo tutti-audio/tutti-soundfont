@@ -47,6 +47,10 @@ fn a_rewritten_bank_without_a_name_gets_one() {
         let (bank, changes) = convert(&file);
         assert_eq!(bank.info().name.as_str(), "fallback", "{unusable:?}");
         assert!(changes.contains(&Change::Name), "{changes:?}");
+        let file = bank.to_vec().expect("the bank is written");
+        let again = parse(&file).expect("read again");
+        let name = again.info().name.map(|name| name.to_bytes());
+        assert_eq!(name, Some(&b"fallback"[..]));
     }
 }
 

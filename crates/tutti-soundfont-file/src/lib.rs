@@ -1,5 +1,5 @@
 //! Reads SoundFont 2 compatible banks (*SoundFont Technical Specification* 2.04), and the
-//! compressed version 3 banks that extend them, into a validated model, and makes banks of its own.
+//! compressed version 3 banks that extend them, into a validated model, and makes and writes banks.
 //!
 //! [`parse`] takes the bytes of a whole file and answers an [`Sf2`] or a [`ParseError`]. The
 //! crate does no input or output and no synthesis. It is `no_std` with `alloc`.
@@ -34,7 +34,8 @@
 //! # Making a bank
 //!
 //! A [`Bank`] owns its samples and records, and every change to it is checked, so it states
-//! nothing a file may not. [`Bank::from_sf2`] makes one of a bank that was read, repairing
+//! nothing a file may not. [`Bank::to_vec`] writes it as a version 2.04 file, the same bank
+//! giving the same bytes; what only the whole bank shows is an [`EncodeError`]. [`Bank::from_sf2`] makes one of a bank that was read, repairing
 //! nothing: what a bank cannot hold is left out and listed by [`Change`]. A compressed sample
 //! is left out in the same way, since this crate writes none: writing one needs an Ogg Vorbis
 //! writer.
@@ -93,6 +94,7 @@ mod riff;
 mod sample;
 mod sample_data;
 mod text;
+mod write;
 mod zone;
 
 pub use bank::{Sf2, parse};
@@ -116,6 +118,7 @@ pub use sample::{
 };
 pub use sample_data::SampleData;
 pub use text::{InfoText, Text, TextError};
+pub use write::EncodeError;
 pub use zone::{
     Instrument, InstrumentGlobal, InstrumentIndex, InstrumentZone, Preset, PresetGlobal,
     PresetZone, SampleIndex,

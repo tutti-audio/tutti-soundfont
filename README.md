@@ -20,7 +20,7 @@ of the table that is not at its crate's level.
 
 | Level | Crate | What it is |
 |---|---|---|
-| 0 | [`tutti-soundfont-file`](crates/tutti-soundfont-file) | Reads a bank from bytes into a validated model: no I/O, no synthesis. `no_std`. |
+| 0 | [`tutti-soundfont-file`](crates/tutti-soundfont-file) | Reads a bank from bytes into a validated model, and writes one: no synthesis. `no_std`. |
 | 1 | [`tutti-soundfont`](crates/tutti-soundfont) | What a bank sounds: its regions, modulators and voice. Graph-free. `no_std`. |
 
 Both crates build for `thumbv7em-none-eabihf`, a target with no 64-bit atomics and no std, with `sf3` and without it. CI checks it.

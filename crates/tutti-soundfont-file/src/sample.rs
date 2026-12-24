@@ -58,6 +58,11 @@ impl Name {
         Self(field)
     }
 
+    /// The 20 bytes of the field.
+    pub(crate) fn field(&self) -> [u8; 20] {
+        self.0
+    }
+
     /// The name's bytes before the first zero byte, or all 20.
     #[must_use]
     pub fn as_text(&self) -> Text<'_> {

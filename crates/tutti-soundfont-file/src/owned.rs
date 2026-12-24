@@ -177,6 +177,9 @@ pub(crate) fn linked_to(channel: SampleChannel) -> Option<SampleIndex> {
 ///     instrument,
 /// });
 /// bank.push_preset(preset)?;
+///
+/// let file = bank.to_vec()?;
+/// assert_eq!(tutti_soundfont_file::parse(&file)?.presets().len(), 1);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
 #[derive(Debug, Clone, PartialEq)]

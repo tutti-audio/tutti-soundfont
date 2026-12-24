@@ -5,7 +5,7 @@
 sf2/1.4#1 | reader | required | §1.4, §5.1 | covered | a SoundFont 1.x file is another format: a major version other than 2 is refused |
 sf2/3.1#1 | reader | required | §3.1 | covered | a chunk is a four-character id, a 32-bit little-endian size and the data, padded to an even length |
 sf2/3.1#2 | reader | required | §3.1, §3.2 | covered | the INFO sub-chunks may come in any order; every other chunk and sub-chunk keeps its order |
-sf2/3.1#3 | writer | recommended | §3.1 | na-other-side | INFO sub-chunks are best written in the order of the document | §3.1: a recommendation on the order a file is written in
+sf2/3.1#3 | writer | recommended | §3.1 | covered | INFO sub-chunks are best written in the order of the document |
 sf2/3.2#1 | reader | required | §3.2, §4.1 | covered | the file is a RIFF form sfbk of three LIST chunks: INFO, sdta and pdta |
 sf2/3.2#2 | reader | required | §3.2, §10.2 | covered | an unknown sub-chunk of INFO is ignored |
 sf2/3.3#1 | reader | required | §3.3, §10.1 | covered | a file whose chunk sizes disagree with what it holds is refused |
@@ -32,7 +32,7 @@ sf2/5#1 | reader | permitted | §5.2 to §5.11 | covered | an INFO string has at
 sf2/5#2 | writer | recommended | §5.6, §5.11 | covered | conventions for the date and tool strings | offered as constructors: the caller fills the strings
 sf2/6#1 | reader | required | §6 | covered | smpl is optional and has an even size |
 sf2/6.1#1 | reader | required | §6.1 | covered | smpl points are signed 16-bit little-endian |
-sf2/6.1#2 | writer | required | §6.1 | na-other-side | at least 46 zero points follow every sample | §6.1: a rule for the data a bank holds; a reader plays what is there
+sf2/6.1#2 | writer | required | §6.1 | covered | at least 46 zero points follow every sample |
 sf2/6.2#1 | reader | required | §6.2 | covered | sm24 gives the low 8 bits of each smpl point, one byte a point |
 sf2/6.2#2 | reader | required | §6.2 | covered | sm24 without smpl is ignored |
 sf2/6.2#3 | reader | required | §6.2 | covered | sm24 in a file older than 2.04 is ignored |
@@ -89,6 +89,11 @@ sf2/7.10#8 | reader | required | §7.10 | covered | the link of a mono sample is
 sf2/7.10#9 | reader | required | §7.10 | covered | the link of a left or right sample names the header of the opposite side |
 sf2/7.10#10 | reader | permitted | §7.10 | covered | orphaned samples do not reject the file |
 sf2/7.10#11 | writer | required | §7.10 | covered | a sample has at least 48 points, a loop at least 32, and 8 valid points lie each side of the loop | the reader keeps a sample that breaks them; a bank that is written never holds one
+sf2/7.10#12 | writer | recommended | §7.10 | covered | both sides of a stereo pair are in the same instrument | a bank that splits a pair is refused when it is written
+sf2/7.10#13 | writer | recommended | §7.10 | missing | no instrument can sound one stereo pair twice at once |
+sf2/7.10#14 | writer | recommended | §7.10 | missing | a sample's rate lies between 400 and 50,000 Hz | the builder takes any rate above 0
+sf2/7.10#15 | writer | recommended | §7.2, §7.6, §7.10 | missing | presets, instruments and samples have unique names | the builder takes duplicates, which a bank that was read may have
+sf2/7.2#9 | writer | recommended | §7.2 | missing | no two presets share a bank and a number | the builder takes duplicates, which a bank that was read may have
 sf2/8.1.1#1 | reader |  | §8.1.1 | informative | the five kinds of generator | §8.1.1: defines terms; the requirements are in §8.5 and §9.4
 sf2/8.1.2#1 | reader | required | §8.1.2 | covered | generators 14, 18 to 20, 42, 49, 55, 59 and 60 are unused or reserved and ignored |
 sf2/8.1.2#2 | reader | required | §8.1.2 | covered | the two low bits of sampleModes give the loop: 0 and 2 none, 1 continuous, 3 until release |
@@ -130,6 +135,6 @@ sf3/shdr#3 | reader | required | wiki sample data index fields, fluidsynth | cov
 sf3/shdr#4 | reader | required | wiki, fluidsynth | covered | a byte range outside smpl or empty is listed and gives no stream |
 sf3/loop#1 | reader | permitted | wiki sample data index fields | covered | a loop point past the decoded length is listed when the Ogg Vorbis framing states that length | reading: a loop lies within its sample; the length is the last page's granule position
 sf3/smpl#1 | reader | required | wiki Individually compressed samples, converter | covered | smpl may have an odd size, and it and the chunks around it may go without pad bytes |
-sf3/smpl#2 | writer | required | wiki Individually compressed samples | na-other-side | PCM samples come before the streams, which need no zero points after them | wiki: a rule for files being written; a reader goes by each header
+sf3/smpl#2 | writer | required | wiki Individually compressed samples | missing | PCM samples come before the streams, which need no zero points after them | needs an Ogg Vorbis writer in tutti-audio-formats
 sf3/sm24#1 | reader | required | wiki 24-bit PCM samples, fluidsynth | covered | sm24 extends the PCM points from minor version 4, as in version 2 | the wiki is unsure of the size rule and suggests a shorter chunk; the loader's rule, the version 2 size, is followed
 sf3/link#1 | reader | recommended | wiki Sample Links | informative | the converter writes no sample links and other writers do | wiki: links are kept as written and read by the version 2 rules

@@ -492,3 +492,11 @@ fn a_preset_and_an_instrument_are_put_in_place() {
         [(ValueGenerator::FineTune, 3)]
     );
 }
+
+/// A modulator of the velocity, the `number`th of a zone's: each has a destination of its own.
+pub(crate) fn modulator_to(number: usize) -> Modulator {
+    modulator(
+        Controller::NoteOnVelocity,
+        Destination::Generator(ValueGenerator::ALL[number]),
+    )
+}

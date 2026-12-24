@@ -312,6 +312,10 @@ impl Bank {
     /// out with the zones that name it, and what that empties is left out too. Two things are
     /// changed rather than left out, and listed: a link to a sample that is gone, and the points
     /// around a loop that a zone plays.
+    ///
+    /// An instrument that has one side of a stereo pair without the other is carried over as it
+    /// is: [`to_vec`](Self::to_vec) refuses it until the instrument has both or the pair is
+    /// [unlinked](Self::unlink).
     #[must_use]
     pub fn from_sf2(sf2: &Sf2<'_>, name: InfoText<255>) -> (Self, Vec<Change>) {
         let mut changes: Vec<_> = sf2.ignored().iter().map(|&i| Change::Ignored(i)).collect();
