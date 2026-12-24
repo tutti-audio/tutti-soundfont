@@ -1,6 +1,6 @@
 //! A bank through `std::io`.
 
-use crate::{bank, sample, text};
+use crate::{bank, named, sample, text};
 use std::io::{self, Cursor, Write};
 use tutti_soundfont_file::{Bank, EncodeError, ParseError, ReadError, WriteError};
 
@@ -31,7 +31,8 @@ impl Write for Full {
 /// A bank whose file takes several writes.
 fn long_bank() -> Bank {
     let mut bank = bank().0;
-    bank.push_sample(sample(20_000)).expect("a sample");
+    bank.push_sample(named(sample(20_000), "long"))
+        .expect("a sample");
     bank
 }
 

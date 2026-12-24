@@ -45,9 +45,10 @@
 //! holds to it: the minimum lengths of §7.10, the eight points around a loop of §6.3, the ROM
 //! identification of §5.4 and §5.5. Where it words one as advice, the items say what is done:
 //! [`Pcm::looped`] (matching points around a loop), [`InfoText::date`] and [`InfoText::tools`].
-//! Two names, or two presets with one bank and number, are accepted, as a bank that was read
-//! may have them (§7.2); so is an instrument that can sound a stereo pair twice at once
-//! (§7.10). A rate is a [`SampleHz`], in the span §7.10 has a file keep to.
+//! A rate is a [`SampleHz`], in the span §7.10 has a file keep to. The rules about the whole
+//! bank are checked when it is written, so that a bank that was read can break one and be put
+//! right: unique names and preset numbers (§7.2, §7.6, §7.10), and a stereo pair that is in
+//! one instrument, once for each note (§7.10).
 //!
 //! # What the model holds
 //!

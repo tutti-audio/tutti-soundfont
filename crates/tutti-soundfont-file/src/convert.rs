@@ -429,7 +429,9 @@ impl Bank {
     ///
     /// An instrument that has one side of a stereo pair without the other is carried over as it
     /// is: [`to_vec`](Self::to_vec) refuses it until the instrument has both or the pair is
-    /// [unlinked](Self::unlink).
+    /// [unlinked](Self::unlink). So are names two things share, presets with one bank and number
+    /// and a pair an instrument can sound twice: each is kept as read, refused when written, and
+    /// put right with the `set_` methods.
     #[must_use]
     pub fn from_sf2(sf2: &Sf2<'_>, name: InfoText<255>) -> (Self, Vec<Change>) {
         let mut changes: Vec<_> = sf2.ignored().iter().map(|&i| Change::Ignored(i)).collect();

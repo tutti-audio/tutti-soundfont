@@ -3,9 +3,10 @@
 use crate::content::{Content, Pcm, Runs};
 use crate::generator::{KeyRange, SampleGenerators, SampleMode, ValueGenerators, VelocityRange};
 use crate::modulator::Modulator;
-use crate::owned::{Bank, Slot, linked_to};
+use crate::owned::{Bank, PresetIndex, Slot, linked_to};
 use crate::sample::{PcmSpan, SampleChannel};
 use crate::zone::{InstrumentIndex, SampleIndex};
+use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 /// The version a written file states: 2.04, the one that has `sm24` (§5.1, §6.2).
@@ -38,6 +39,47 @@ pub enum EncodeError {
         /// The side it has.
         sample: SampleIndex,
     },
+    /// An instrument has two zones of one side of a stereo pair whose keys and velocities
+    /// overlap, so one note could sound the pair twice (§7.10).
+    #[error("instrument {} can sound sample {} twice at once", instrument.get(), sample.get())]
+    PairTwice {
+        /// The instrument.
+        instrument: InstrumentIndex,
+        /// The side of the pair.
+        sample: SampleIndex,
+    },
+    /// Two presets have one name (§7.2).
+    #[error("presets {} and {} have one name", first.get(), second.get())]
+    PresetName {
+        /// The earlier of the two.
+        first: PresetIndex,
+        /// The later.
+        second: PresetIndex,
+    },
+    /// Two presets have one bank and number (§7.2).
+    #[error("presets {} and {} have one bank and number", first.get(), second.get())]
+    PresetNumber {
+        /// The earlier of the two.
+        first: PresetIndex,
+        /// The later.
+        second: PresetIndex,
+    },
+    /// Two instruments have one name (§7.6).
+    #[error("instruments {} and {} have one name", first.get(), second.get())]
+    InstrumentName {
+        /// The earlier of the two.
+        first: InstrumentIndex,
+        /// The later.
+        second: InstrumentIndex,
+    },
+    /// Two samples have one name (§7.10).
+    #[error("samples {} and {} have one name", first.get(), second.get())]
+    SampleName {
+        /// The earlier of the two.
+        first: SampleIndex,
+        /// The later.
+        second: SampleIndex,
+    },
     /// More preset or instrument zones than 16 bits count.
     #[error("there are more zones than a file can index")]
     TooManyZones,
@@ -50,6 +92,36 @@ pub enum EncodeError {
     /// More bytes than a 32-bit size states.
     #[error("the bank is larger than a file can be")]
     TooLarge,
+}
+
+/// The first two items with one key: the earlier and the later.
+fn repeated<K: Ord, I: Copy>(items: impl Iterator<Item = (K, I)>) -> Option<(I, I)> {
+    let mut seen = BTreeMap::new();
+    for (key, item) in items {
+        if let Some(first) = seen.insert(key, item) {
+            return Some((first, item));
+        }
+    }
+    None
+}
+
+/// The keys and velocities that zones have taken: the velocities of each key, one bit each.
+struct Taken([u128; 128]);
+
+impl Taken {
+    /// Takes the keys and velocities of a zone, or answers `false` if one was taken.
+    fn take(&mut self, keys: KeyRange, velocities: VelocityRange) -> bool {
+        let (low, high) = (velocities.start().get(), velocities.end().get());
+        let wanted = (u128::MAX >> (127 - (high - low))) << low;
+        for key in keys.start().get()..=keys.end().get() {
+            let taken = &mut self.0[usize::from(key)];
+            if *taken & wanted != 0 {
+                return false;
+            }
+            *taken |= wanted;
+        }
+        true
+    }
 }
 
 /// The low 16 bits of a count. A count past them is refused before anything is written.
@@ -452,6 +524,65 @@ impl Bank {
         Ok(())
     }
 
+    /// Refuses an instrument in which one note could sound a stereo pair twice (§7.10): two
+    /// zones of one side of it with a key and a velocity in common. A zone's ranges are its
+    /// own, or its global zone's, or everything.
+    fn check_pairs_once(&self) -> Result<(), EncodeError> {
+        for (at, instrument) in self.instruments() {
+            let global = instrument.global.as_ref();
+            let mut sides: Vec<_> = instrument
+                .zones
+                .iter()
+                .filter(|zone| {
+                    matches!(
+                        self.channel(zone.sample),
+                        Some(SampleChannel::Left(_) | SampleChannel::Right(_))
+                    )
+                })
+                .collect();
+            sides.sort_by_key(|zone| zone.sample);
+            for side in sides.chunk_by(|a, b| a.sample == b.sample) {
+                let mut taken = Taken([0; 128]);
+                for zone in side {
+                    let keys = zone.keys.or(global.and_then(|g| g.keys));
+                    let velocities = zone.velocities.or(global.and_then(|g| g.velocities));
+                    if !taken.take(
+                        keys.unwrap_or(KeyRange::FULL),
+                        velocities.unwrap_or(VelocityRange::FULL),
+                    ) {
+                        return Err(EncodeError::PairTwice {
+                            instrument: at,
+                            sample: zone.sample,
+                        });
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses two presets, two instruments or two samples with one name, and two presets with
+    /// one bank and number (§7.2, §7.6, §7.10). Names are case-sensitive.
+    fn check_unique(&self) -> Result<(), EncodeError> {
+        let presets = self.presets().map(|(at, p)| (p.name.field(), at));
+        if let Some((first, second)) = repeated(presets) {
+            return Err(EncodeError::PresetName { first, second });
+        }
+        let numbers = self.presets().map(|(at, p)| ((p.bank, p.number), at));
+        if let Some((first, second)) = repeated(numbers) {
+            return Err(EncodeError::PresetNumber { first, second });
+        }
+        let instruments = self.instruments().map(|(at, i)| (i.name.field(), at));
+        if let Some((first, second)) = repeated(instruments) {
+            return Err(EncodeError::InstrumentName { first, second });
+        }
+        let samples = self.samples().map(|(at, s)| (s.name.field(), at));
+        if let Some((first, second)) = repeated(samples) {
+            return Err(EncodeError::SampleName { first, second });
+        }
+        Ok(())
+    }
+
     /// The `pdta` list's body and the number of points of `smpl`.
     fn hydra(&self) -> Result<(Vec<u8>, u64), EncodeError> {
         let mut presets = Level::default();
@@ -549,6 +680,8 @@ impl Bank {
             return Err(EncodeError::NoInstrument);
         }
         self.check_pairs()?;
+        self.check_pairs_once()?;
+        self.check_unique()?;
         let (pdta, points) = self.hydra()?;
         let samples: Vec<_> = self
             .samples()
@@ -577,7 +710,8 @@ impl Bank {
     /// # Errors
     ///
     /// An [`EncodeError`] for a bank that has no preset or instrument, splits a stereo pair
-    /// between instruments, or is too large for the file's counts and sizes.
+    /// between instruments or can sound one twice at once, has two of a kind with one name or
+    /// two presets with one bank and number, or is too large for the file's counts and sizes.
     pub fn to_vec(&self) -> Result<Vec<u8>, EncodeError> {
         let plan = self.plan()?;
         let length = usize::try_from(plan.file_size()).map_err(|_| EncodeError::TooLarge)?;

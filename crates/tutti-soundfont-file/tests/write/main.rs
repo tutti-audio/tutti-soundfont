@@ -36,6 +36,12 @@ fn holding(content: Content) -> Sample {
     }
 }
 
+/// `sample` under another name: a written bank has no two alike.
+fn named(mut sample: Sample, other: &str) -> Sample {
+    sample.name = name(other);
+    sample
+}
+
 /// A sample of `count` points with no loop set.
 fn sample(count: i16) -> Sample {
     holding(Content::Pcm(Pcm::new(ramp(count)).expect("long enough")))

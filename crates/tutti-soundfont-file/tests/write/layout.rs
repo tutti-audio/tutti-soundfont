@@ -1,12 +1,13 @@
 //! The bytes of a written file, chunk by chunk.
 
-use crate::{bank, holding, instrument, looping, name, preset, ramp, sample, text, zone};
+use crate::{bank, holding, instrument, looping, name, named, preset, ramp, sample, text, zone};
 use tutti_buffers::I24;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_soundfont_file::{
-    Bank, BankInfo, Content, EncodeError, ExclusiveClass, InfoText, InstrumentGlobal, KeyRange,
-    Pcm, PcmSpan, RomSpan, SampleGenerators, SampleMode, ValueGenerator, VelocityRange, Version,
+    Bank, BankInfo, Content, EncodeError, ExclusiveClass, InfoText, InstrumentGlobal,
+    InstrumentZone, KeyRange, Pcm, PcmSpan, RomSpan, SampleGenerators, SampleIndex, SampleMode,
+    ValueGenerator, VelocityRange, Version,
 };
 use tutti_soundfont_file_testing as testing;
 
@@ -110,7 +111,8 @@ fn info_strings_are_terminated_to_an_even_size_and_ifil_is_2_04() {
 #[test]
 fn zero_points_follow_every_sample() {
     let (mut bank, _, _, _) = bank();
-    bank.push_sample(sample(49)).expect("a sample");
+    bank.push_sample(named(sample(49), "second"))
+        .expect("a sample");
     let file = bank.to_vec().expect("a file");
     let smpl = find(&file, b"sdta", b"smpl").expect("sample data");
     let points: Vec<_> = smpl
@@ -139,7 +141,7 @@ fn wide_points_are_split_and_sm24_is_rounded_up_to_even() {
         .map(|n| I24::new(0x01_0203 * (n - 20)).expect("24 bits"))
         .collect();
     let pcm = Pcm::new(wide.clone()).expect("49 points");
-    bank.push_sample(holding(Content::Pcm(pcm)))
+    bank.push_sample(named(holding(Content::Pcm(pcm)), "wide"))
         .expect("a sample");
     let file = bank.to_vec().expect("a file");
     let smpl = find(&file, b"sdta", b"smpl").expect("sample data");
@@ -308,7 +310,9 @@ fn a_bank_needs_a_preset_and_an_instrument() {
 #[test]
 fn a_stereo_pair_is_in_one_instrument() {
     let (mut bank, mono, at, _) = bank();
-    let [left, right] = bank.push_pair(sample(48), sample(48)).expect("a pair");
+    let [left, right] = bank
+        .push_pair(named(sample(48), "left"), named(sample(48), "right"))
+        .expect("a pair");
     // A pair no instrument uses is no fault.
     assert!(bank.to_vec().is_ok());
     bank.set_instrument(at, instrument(vec![zone(mono), zone(right)]))
@@ -319,8 +323,9 @@ fn a_stereo_pair_is_in_one_instrument() {
     });
     assert_eq!(bank.to_vec(), split);
     // The other side in another instrument does not mend it.
-    bank.push_instrument(instrument(vec![zone(left), zone(right)]))
-        .expect("an instrument");
+    let mut other = instrument(vec![zone(left), zone(right)]);
+    other.name = name("other");
+    bank.push_instrument(other).expect("an instrument");
     assert_eq!(bank.to_vec(), split);
     bank.set_instrument(at, instrument(vec![zone(right), zone(left)]))
         .expect("in place");
@@ -349,7 +354,9 @@ fn a_count_past_sixteen_bits_is_refused() {
 #[test]
 fn removed_places_are_numbered_over() {
     let (mut bank, first, at, preset_at) = bank();
-    let second = bank.push_sample(sample(48)).expect("a sample");
+    let second = bank
+        .push_sample(named(sample(48), "second"))
+        .expect("a sample");
     let other = bank
         .push_instrument(instrument(vec![zone(second)]))
         .expect("an instrument");
@@ -363,4 +370,151 @@ fn removed_places_are_numbered_over() {
         all[0]
     };
     assert_eq!((closing(b"pgen"), closing(b"igen")), ((41, 0), (53, 0)));
+}
+
+/// A pair in one instrument whose zones are `zones`, given the two sides.
+fn paired(zones: impl FnOnce(SampleIndex, SampleIndex) -> Vec<InstrumentZone>) -> Bank {
+    let (mut bank, _, at, _) = bank();
+    let [left, right] = bank
+        .push_pair(named(sample(48), "left"), named(sample(48), "right"))
+        .expect("a pair");
+    bank.set_instrument(at, instrument(zones(left, right)))
+        .expect("in place");
+    bank
+}
+
+/// Spec: sf2/7.10#13
+#[test]
+fn a_pair_sounds_once_for_each_note() {
+    let key = |n| NoteNumber::new(n).expect("a key");
+    let velocity = |n| U7::new(n).expect("a velocity");
+    let ranged = |sample, keys: (u8, u8), velocities: (u8, u8)| {
+        let mut zone = zone(sample);
+        zone.keys = KeyRange::new(key(keys.0), key(keys.1));
+        zone.velocities = VelocityRange::new(velocity(velocities.0), velocity(velocities.1));
+        zone
+    };
+    let written = |bank: Bank| bank.to_vec().map(|_| ());
+    let (all, low, high) = ((0, 127), (0, 63), (64, 127));
+
+    // Layers that meet no note twice, by key and by velocity.
+    for (first, second) in [((low, all), (high, all)), ((all, low), (all, high))] {
+        let bank = paired(|left, right| {
+            vec![
+                ranged(left, first.0, first.1),
+                ranged(right, first.0, first.1),
+                ranged(left, second.0, second.1),
+                ranged(right, second.0, second.1),
+            ]
+        });
+        assert_eq!(written(bank), Ok(()));
+    }
+    // One key and one velocity in common is enough.
+    for second in [((63, 127), all), (all, (127, 127))] {
+        let bank = paired(|left, right| {
+            vec![
+                ranged(left, low, all),
+                ranged(right, low, all),
+                ranged(left, second.0, second.1),
+            ]
+        });
+        assert!(
+            matches!(written(bank), Err(EncodeError::PairTwice { .. })),
+            "{second:?}"
+        );
+    }
+    // A zone with no range of its own takes its global zone's.
+    let (mut bank, _, at, _) = bank();
+    let [left, right] = bank
+        .push_pair(named(sample(48), "left"), named(sample(48), "right"))
+        .expect("a pair");
+    let mut layers = instrument(vec![zone(left), zone(right), ranged(left, high, all)]);
+    layers.global = Some(InstrumentGlobal {
+        keys: KeyRange::new(key(0), key(63)),
+        velocities: None,
+        generators: Default::default(),
+        sample_generators: Default::default(),
+        modulators: Vec::new(),
+    });
+    bank.set_instrument(at, layers.clone()).expect("in place");
+    assert_eq!(written(bank.clone()), Ok(()));
+    layers.global = None;
+    bank.set_instrument(at, layers).expect("in place");
+    assert_eq!(
+        written(bank),
+        Err(EncodeError::PairTwice {
+            instrument: at,
+            sample: left
+        })
+    );
+    // A mono sample may be layered on itself.
+    let (mut bank, mono, at, _) = self::bank();
+    bank.set_instrument(at, instrument(vec![zone(mono), zone(mono)]))
+        .expect("in place");
+    assert_eq!(written(bank), Ok(()));
+}
+
+/// Spec: sf2/7.10#15
+#[test]
+fn presets_instruments_and_samples_have_names_of_their_own() {
+    let (mut bank, first, at, preset_at) = bank();
+    // A sample, an instrument and a preset may share a name between them.
+    let mut shared = named(sample(48), "instrument");
+    let second = bank.push_sample(shared.clone()).expect("a sample");
+    assert!(bank.to_vec().is_ok());
+
+    shared.name = name("sample");
+    bank.set_sample(second, shared.clone()).expect("in place");
+    assert_eq!(
+        bank.to_vec(),
+        Err(EncodeError::SampleName { first, second })
+    );
+    // Names are case-sensitive.
+    shared.name = name("Sample");
+    bank.set_sample(second, shared).expect("in place");
+    assert!(bank.to_vec().is_ok());
+
+    let mut other = instrument(vec![zone(second)]);
+    let twin = bank.push_instrument(other.clone()).expect("an instrument");
+    assert_eq!(
+        bank.to_vec(),
+        Err(EncodeError::InstrumentName {
+            first: at,
+            second: twin
+        })
+    );
+    other.name = name("other");
+    bank.set_instrument(twin, other).expect("in place");
+
+    let mut again = preset(twin);
+    again.number = 1;
+    let next = bank.push_preset(again.clone()).expect("a preset");
+    assert_eq!(
+        bank.to_vec(),
+        Err(EncodeError::PresetName {
+            first: preset_at,
+            second: next
+        })
+    );
+    again.name = name("again");
+    bank.set_preset(next, again).expect("in place");
+    assert!(bank.to_vec().is_ok());
+}
+
+/// Spec: sf2/7.2#9
+#[test]
+fn no_two_presets_share_a_bank_and_a_number() {
+    let (mut bank, _, at, first) = bank();
+    let mut other = preset(at);
+    other.name = name("other");
+    let second = bank.push_preset(other.clone()).expect("a preset");
+    assert_eq!(
+        bank.to_vec(),
+        Err(EncodeError::PresetNumber { first, second })
+    );
+    for (number, in_bank) in [(1, 0), (0, 128)] {
+        (other.number, other.bank) = (number, in_bank);
+        bank.set_preset(second, other.clone()).expect("in place");
+        assert!(bank.to_vec().is_ok(), "{number} {in_bank}");
+    }
 }

@@ -7,9 +7,9 @@ use tutti_midi1::channel_voice::NoteNumber;
 use tutti_soundfont_file::{
     Bank, Change, Content, Controller, Curve, Destination, Direction, ExclusiveClass, InfoText,
     Instrument, InstrumentGlobal, InstrumentZone, KeyRange, Modulator, ModulatorIndex, Name, Pcm,
-    PcmSpan, Points, Polarity, Preset, PresetGlobal, PresetZone, RomSpan, Sample, SampleGenerators,
-    SampleHz, SampleIndex, SampleMode, Source, SourceController, Transform, ValueGenerator,
-    ValueGenerators, VelocityRange, Version, parse,
+    PcmSpan, Points, Polarity, Preset, PresetGlobal, PresetZone, RomSpan, Sample, SampleChannel,
+    SampleGenerators, SampleHz, SampleIndex, SampleMode, Source, SourceController, Transform,
+    ValueGenerator, ValueGenerators, VelocityRange, Version, parse,
 };
 use tutti_soundfont_file_testing as testing;
 
@@ -35,14 +35,18 @@ fn fixed_point(bank: &Bank) -> Bank {
 }
 
 /// xorshift64*, from a fixed seed.
-struct Random(u64);
+struct Random {
+    state: u64,
+    /// How many names and preset numbers have been given out: each is told apart by it.
+    given: u16,
+}
 
 impl Random {
     fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
+        self.state ^= self.state >> 12;
+        self.state ^= self.state << 25;
+        self.state ^= self.state >> 27;
+        self.state.wrapping_mul(0x2545_f491_4f6c_dd1d)
     }
 
     /// A number in `0..count`.
@@ -70,12 +74,22 @@ impl Random {
         NoteNumber::new(self.below(128) as u8).expect("a key")
     }
 
+    fn seeded(state: u64) -> Self {
+        Self { state, given: 0 }
+    }
+
+    /// A number no other call has answered.
+    fn number(&mut self) -> u16 {
+        self.given += 1;
+        self.given
+    }
+
     fn name(&mut self) -> Name {
-        let length = self.below(21);
+        let length = self.below(14);
         let text: String = (0..length)
             .map(|_| char::from(b' ' + self.below(95) as u8))
             .collect();
-        Name::new(&text).expect("a name")
+        Name::new(&format!("{}:{text}", self.number())).expect("a name")
     }
 
     fn string<const N: usize>(&mut self) -> InfoText<N> {
@@ -263,8 +277,16 @@ impl Random {
         let mut instruments = Vec::new();
         for _ in 0..1 + self.below(4) {
             let mut zones = Vec::new();
+            // A pair goes in once, so that no note can sound it twice.
+            let mut used = Vec::new();
             for _ in 0..1 + self.below(3) {
-                for &sample in &groups[self.below(groups.len())] {
+                let group = self.below(groups.len());
+                let pair = matches!(bank.channel(groups[group][0]), Some(SampleChannel::Left(_)));
+                if pair && used.contains(&group) {
+                    continue;
+                }
+                used.push(group);
+                for &sample in &groups[group] {
                     zones.push(InstrumentZone {
                         keys: self.keys(),
                         velocities: self.velocities(),
@@ -300,7 +322,7 @@ impl Random {
         }
 
         for _ in 0..1 + self.below(4) {
-            let mut preset = Preset::new(self.name(), self.next() as u16, self.next() as u16);
+            let mut preset = Preset::new(self.name(), self.number(), self.next() as u16);
             preset.library = self.next() as u32;
             preset.genre = self.next() as u32;
             preset.morphology = self.next() as u32;
@@ -331,7 +353,7 @@ impl Random {
 
 #[test]
 fn generated_banks_write_to_a_fixed_point() {
-    let mut random = Random(0x5f37_59df_0bad_cafe);
+    let mut random = Random::seeded(0x5f37_59df_0bad_cafe);
     for case in 0..200 {
         let bank = random.bank(false);
         assert!(fixed_point(&bank) == bank, "bank {case} reads back changed");
@@ -340,7 +362,7 @@ fn generated_banks_write_to_a_fixed_point() {
 
 #[test]
 fn banks_of_mixed_widths_and_removed_places_write_to_a_fixed_point() {
-    let mut random = Random(0x0123_4567_89ab_cdef);
+    let mut random = Random::seeded(0x0123_4567_89ab_cdef);
     for _ in 0..100 {
         let mut bank = random.bank(true);
         let presets: Vec<_> = bank.presets().map(|(at, _)| at).collect();
@@ -372,6 +394,7 @@ fn test_banks_write_to_a_fixed_point() {
     full.info.push((*b"iver", testing::version(1, 36)));
     full.info.push((*b"ICMT", b"comment\0".to_vec()));
     full.samples.push(testing::Sample {
+        name: "rom",
         kind: 0x8001,
         points: [7, 107, 20, 60],
         original_key: 255,

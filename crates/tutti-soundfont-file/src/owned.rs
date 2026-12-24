@@ -136,9 +136,12 @@ pub(crate) fn linked_to(channel: SampleChannel) -> Option<SampleIndex> {
 /// A SoundFont bank that owns everything, to make, change and write.
 ///
 /// Every method that adds or puts in place checks what it is given, so a bank is one a file may
-/// state at every moment. Three things are left to the writing: it needs a preset and an
-/// instrument, a stereo pair needs both its sides in each instrument that has one (§7.10), and
-/// the records must fit the file's 16-bit counts.
+/// state at every moment. What only the whole bank shows is left to the writing, and refused
+/// there by name (see [`EncodeError`](crate::EncodeError)): it needs a preset and an
+/// instrument; a stereo pair needs both its sides in each instrument that has one, and no note
+/// that sounds it twice (§7.10); presets, instruments and samples each need names of their own,
+/// and presets a bank and number of their own (§7.2, §7.6, §7.10); and the records must fit
+/// the file's 16-bit counts.
 ///
 /// A removed sample, instrument or preset leaves its place empty, so every other index keeps
 /// its meaning; a written file numbers what is left.
@@ -501,8 +504,8 @@ impl Bank {
         Ok(instrument_index(self.instruments.len() - 1))
     }
 
-    /// Adds a preset. Its number, bank and name may be another preset's: the first of two with
-    /// one number and bank is the active one (§7.2).
+    /// Adds a preset. Its number, bank and name may be another preset's, as in a bank that was
+    /// read, but such a bank is not written until they differ (§7.2).
     ///
     /// # Errors
     ///
