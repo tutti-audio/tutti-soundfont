@@ -10,7 +10,7 @@ use crate::generator::SampleGenerators;
 use crate::ignored::Ignored;
 use crate::info::Info;
 use crate::ogg;
-use crate::owned::{Bank, BankError, Slot, instrument_index, linked_to, played_loop, sample_index};
+use crate::owned::{Bank, BankError, Slot, linked_to, sample_index};
 use crate::sample::{CompressedSpan, Name, PcmSpan, SampleChannel, SampleHeader, SampleSource};
 use crate::stream::Stream;
 use crate::text::{InfoText, Text};
@@ -106,12 +106,6 @@ pub enum Change {
     /// back. Or, written and not read, it is one of a pair that instruments have the sides of
     /// only apart.
     Unlinked {
-        /// The sample's position.
-        sample: usize,
-    },
-    /// Points at the end of a sample's loop are now copies of those at its start, as a zone
-    /// loops it (§6.3).
-    LoopMatched {
         /// The sample's position.
         sample: usize,
     },
@@ -439,31 +433,6 @@ fn faults(bank: &Bank, changes: &mut Vec<Change>) {
     }
 }
 
-/// Matches the loop of each sample that a zone loops where its header says, when that loop meets
-/// the minimum lengths.
-fn match_loops(sf2: &Sf2<'_>, bank: &mut Bank, changes: &mut Vec<Change>) {
-    for instrument in sf2.instruments() {
-        let global = instrument.global.as_ref().map(|g| &g.sample_generators);
-        for zone in &instrument.zones {
-            let at = zone.sample.get();
-            let Some(Some(slot)) = bank.samples.get_mut(at) else {
-                continue;
-            };
-            let (_, start, end) = slot.sample.length_and_loop();
-            let played = played_loop(global, &zone.sample_generators, (start, end));
-            let legal = slot.sample.fault().is_none();
-            if let Content::Pcm(pcm) = &mut slot.sample.content
-                && let Some((_, false)) = played
-                && legal
-                && !pcm.is_matched()
-            {
-                pcm.force();
-                changes.push(Change::LoopMatched { sample: at });
-            }
-        }
-    }
-}
-
 /// Whether the address offsets of a zone start or end it outside its sample, when that sample
 /// is in the file. A ROM sample's addresses stay the ROM's, so nothing is lost for one.
 fn reaches_outside(bank: &Bank, global: Option<&SampleGenerators>, zone: &InstrumentZone) -> bool {
@@ -495,7 +464,7 @@ fn instruments(sf2: &Sf2<'_>, bank: &mut Bank, changes: &mut Vec<Change>) {
         for (number, zone) in read.zones.iter().enumerate() {
             alone.zones.clear();
             alone.zones.push(zone.clone());
-            match bank.check_instrument(&alone, Some(instrument_index(at))) {
+            match bank.check_instrument(&alone) {
                 Ok(()) => {
                     let global = read.global.as_ref().map(|g| &g.sample_generators);
                     if reaches_outside(bank, global, zone) {
@@ -513,7 +482,7 @@ fn instruments(sf2: &Sf2<'_>, bank: &mut Bank, changes: &mut Vec<Change>) {
                 }),
             }
         }
-        let kept = bank.check_instrument(&instrument, Some(instrument_index(at)));
+        let kept = bank.check_instrument(&instrument);
         bank.instruments.push(match kept {
             Ok(()) => Some(instrument),
             Err(fault) => {
@@ -578,14 +547,16 @@ impl Bank {
     /// bytes it is, which a written file holds unchanged. Nothing is decoded: its length is the
     /// one its Ogg framing states.
     ///
-    /// Nothing is repaired. A sample that breaks a minimum length of §7.10, or a loop around it,
+    /// Nothing is repaired, and no audio is changed: points that §6.3 recommends be identical
+    /// around a loop are kept as read (see [`match_loop_points`](Self::match_loop_points)). A
+    /// sample that breaks a minimum length of §7.10, or a loop around it,
     /// is kept as read, with its zones, and listed as [`Change::BelowMinimum`] or
     /// [`Change::ZoneBelowMinimum`]: §7.10 lets a reader leave one unplayed only where it cannot
     /// be played without artifacts, and software plays any length. A sample that a [`Bank`] does
     /// not hold (points outside the data, a compressed sample
     /// that is not a mono Ogg Vorbis stream of a known length) is left out with the zones that
-    /// name it, and what that empties is left out too. Two things are changed rather than left out, and listed: a link to a
-    /// sample that is gone, and the points around a loop that a zone plays.
+    /// name it, and what that empties is left out too. One thing is changed rather than left out, and listed: a link to a
+    /// sample that is gone.
     /// A rate under 400 Hz or over 50,000 Hz is kept and listed as
     /// [`Change::ImpracticalRate`]; a stated 0 has been read as 400 Hz, the nearest rate any
     /// hardware reproduces, and listed as [`Change::Ignored`].
@@ -606,7 +577,6 @@ impl Bank {
         bank.samples = samples(sf2, has_rom, &mut changes);
         relink(&mut bank.samples, &mut changes);
         faults(&bank, &mut changes);
-        match_loops(sf2, &mut bank, &mut changes);
         instruments(sf2, &mut bank, &mut changes);
         zone_minimums(&bank, &mut changes);
         presets(sf2, &mut bank, &mut changes);

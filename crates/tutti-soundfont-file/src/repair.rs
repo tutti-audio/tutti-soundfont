@@ -1,4 +1,5 @@
-//! [`Bank::repair`], which adds to a sample the points the minimum lengths of §7.10 ask for.
+//! The changes to a sample's data a caller asks for: [`Bank::repair`], which adds to a sample the
+//! points the minimum lengths of §7.10 ask for, and [`Bank::match_loop_points`].
 
 use crate::content::{
     Content, LEAST_LOOP, LEAST_MARGIN, LEAST_POINTS, MATCHED, Pcm, Points, SampleFault, check_loop,
@@ -58,6 +59,13 @@ pub enum RepairError {
         instrument: InstrumentIndex,
         /// The zone among those that are not global.
         zone: usize,
+    },
+    /// The sample or the loop its header states is under a minimum length of §7.10, so it has
+    /// no points around its loop to match: [`repair`](crate::Bank::repair) it first.
+    #[error("the loop cannot be matched as it is: {fault}")]
+    BelowMinimum {
+        /// What is wrong.
+        fault: SampleFault,
     },
     /// The sample with the points added would be longer than a file can hold.
     #[error("the repaired sample would be longer than a file can hold")]
@@ -230,6 +238,39 @@ impl Bank {
             self.loop_offsets_cleared(instrument, zone, !keep_tail);
         }
         self.put(index, repaired);
+        Ok(true)
+    }
+
+    /// Makes the points around the two ends of the loop of the sample at `index` identical, as
+    /// §6.3 and §7.10 recommend, and answers whether anything changed. **It changes the
+    /// sample's data**, so it is never applied on its own: reading keeps the points as they are.
+    ///
+    /// The four points on each side of the loop's end, and the point at it, become copies of
+    /// those at its start, as [`Pcm::looped`](crate::Pcm::looped) makes them. The loop is the
+    /// header's: the points around one a zone's offsets give are not looked at, and a zone that
+    /// plays the changed points plays them changed, whether or not it loops.
+    ///
+    /// # Errors
+    ///
+    /// [`RepairError::NoSuchSample`], [`RepairError::Rom`], [`RepairError::Compressed`], and
+    /// [`RepairError::BelowMinimum`] for a sample or loop under the minimum lengths.
+    pub fn match_loop_points(&mut self, index: SampleIndex) -> Result<bool, RepairError> {
+        let missing = RepairError::NoSuchSample { index: index.get() };
+        let sample = self.sample(index).ok_or(missing)?;
+        let pcm = match &sample.content {
+            Content::Pcm(pcm) => pcm,
+            Content::Stream(_) => return Err(RepairError::Compressed),
+            Content::Rom(_) => return Err(RepairError::Rom),
+        };
+        if let Some(fault) = sample.fault() {
+            return Err(RepairError::BelowMinimum { fault });
+        }
+        if pcm.is_matched() {
+            return Ok(false);
+        }
+        let mut matched = pcm.clone();
+        matched.force();
+        self.put(index, matched);
         Ok(true)
     }
 

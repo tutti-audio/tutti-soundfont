@@ -131,36 +131,15 @@ fn a_set_loop_has_its_points_forced_to_match() {
     assert!(pcm.expect("a loop").is_matched());
 }
 
-/// Spec: sf2/6.3#2
 #[test]
-fn a_zone_loops_only_a_matched_loop() {
+fn a_zone_loops_a_loop_whose_points_differ_and_they_stay() {
     let (mut bank, sample_index, ..) = bank();
     let looped = instrument(vec![zone(sample_index), looping(sample_index)]);
-    assert_eq!(
-        bank.push_instrument(looped.clone()),
-        Err(BankError::UnmatchedLoop {
-            instrument: None,
-            zone: 1
-        })
-    );
-    let pcm = Pcm::new(ramp(100)).and_then(|pcm| pcm.looped(20..60));
-    let matched = holding(Content::Pcm(pcm.expect("a loop")));
-    bank.set_sample(sample_index, matched)
-        .expect("a better sample");
-    let at = bank.push_instrument(looped).expect("a matched loop");
-
-    // Nor may a sample that is looped lose its match.
-    assert_eq!(
-        bank.set_sample(sample_index, sample(100)),
-        Err(BankError::UnmatchedLoop {
-            instrument: Some(at),
-            zone: 1
-        })
-    );
+    bank.push_instrument(looped).expect("an instrument");
     let Some(Content::Pcm(kept)) = bank.sample(sample_index).map(|s| &s.content) else {
         panic!("the sample stays");
     };
-    assert_eq!(kept.loop_range(), 20..60);
+    assert!(!kept.is_matched());
 }
 
 /// Spec: sf2/5.5#3

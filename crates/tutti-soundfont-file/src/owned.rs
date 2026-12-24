@@ -74,15 +74,6 @@ pub enum BankError {
         /// The position.
         index: usize,
     },
-    /// A zone loops its sample at the header's loop, and the points around the two ends of that
-    /// loop differ (§6.3): set the loop with [`Pcm::looped`](crate::Pcm::looped).
-    #[error("zone {zone} of instrument {instrument:?} loops a sample whose loop is not matched")]
-    UnmatchedLoop {
-        /// The instrument, or `None` for the one being added or put in place.
-        instrument: Option<InstrumentIndex>,
-        /// The zone among those that are not global.
-        zone: usize,
-    },
     /// A ROM sample, and the INFO list names no ROM (§5.4, §5.5).
     #[error("a ROM sample needs irom and iver")]
     NoRom,
@@ -217,13 +208,13 @@ fn check_modulators(
     modulator::check(level, modulators).map_err(|fault| BankError::Modulator { zone, fault })
 }
 
-/// The loop a zone plays, when it loops at all, and whether its address offsets move it off the
-/// header's (§8.1.2). A local zone's offset stands in place of its global zone's (§9.4).
+/// The loop a zone plays, when it loops at all: the header's, moved by its address offsets
+/// (§8.1.2). A local zone's offset stands in place of its global zone's (§9.4).
 pub(crate) fn played_loop(
     global: Option<&SampleGenerators>,
     zone: &SampleGenerators,
     (start, end): (i64, i64),
-) -> Option<((i64, i64), bool)> {
+) -> Option<(i64, i64)> {
     if !matches!(
         zone.mode,
         Some(SampleMode::Continuous | SampleMode::UntilRelease)
@@ -235,8 +226,7 @@ pub(crate) fn played_loop(
     };
     let start_by = offset(|g| g.loop_start) + 32_768 * offset(|g| g.loop_start_coarse);
     let end_by = offset(|g| g.loop_end) + 32_768 * offset(|g| g.loop_end_coarse);
-    let moved = start_by != 0 || end_by != 0;
-    Some(((start + start_by, end + end_by), moved))
+    Some((start + start_by, end + end_by))
 }
 
 /// A loop an instrument zone plays.
@@ -262,7 +252,7 @@ impl Bank {
                 .enumerate()
                 .filter_map(move |(zone, entry)| {
                     let (_, start, end) = self.sample(entry.sample)?.length_and_loop();
-                    let (range, _) = played_loop(global, &entry.sample_generators, (start, end))?;
+                    let range = played_loop(global, &entry.sample_generators, (start, end))?;
                     Some(Played {
                         instrument: at,
                         zone,
@@ -455,12 +445,8 @@ impl Bank {
         Ok((first..first + count).map(sample_index).collect())
     }
 
-    /// Whether the bank takes `instrument`, `of` being its place when it has one.
-    pub(crate) fn check_instrument(
-        &self,
-        instrument: &Instrument,
-        of: Option<InstrumentIndex>,
-    ) -> Result<(), BankError> {
+    /// Whether the bank takes `instrument`.
+    pub(crate) fn check_instrument(&self, instrument: &Instrument) -> Result<(), BankError> {
         if instrument.zones.is_empty() {
             return Err(BankError::NoZone);
         }
@@ -476,23 +462,11 @@ impl Bank {
             }
             check_modulators(Level::Instrument, None, &global.modulators)?;
         }
-        let global = global.map(|g| &g.sample_generators);
         for (at, zone) in instrument.zones.iter().enumerate() {
             check_modulators(Level::Instrument, Some(at), &zone.modulators)?;
-            let sample = self.sample(zone.sample).ok_or(BankError::NoSuchSample {
-                index: zone.sample.get(),
-            })?;
-            let (_, start, end) = sample.length_and_loop();
-            // A loop under the minimum lengths is refused when the bank is written, and has no
-            // points around it to match.
-            if let Content::Pcm(pcm) = &sample.content
-                && let Some((_, false)) = played_loop(global, &zone.sample_generators, (start, end))
-                && sample.fault().is_none()
-                && !pcm.is_matched()
-            {
-                return Err(BankError::UnmatchedLoop {
-                    instrument: of,
-                    zone: at,
+            if self.sample(zone.sample).is_none() {
+                return Err(BankError::NoSuchSample {
+                    index: zone.sample.get(),
                 });
             }
         }
@@ -526,7 +500,7 @@ impl Bank {
     /// # Errors
     ///
     /// A [`BankError`] for an instrument with no zone, a zone that names no sample of this bank,
-    /// loops one whose matched points are not, states `sampleModes` globally or has modulators a
+    /// states `sampleModes` globally or has modulators a
     /// reader would ignore.
     pub fn push_instrument(
         &mut self,
@@ -535,7 +509,7 @@ impl Bank {
         if self.instruments.len() >= MOST {
             return Err(BankError::Full);
         }
-        self.check_instrument(&instrument, None)?;
+        self.check_instrument(&instrument)?;
         self.instruments.push(Some(instrument));
         Ok(instrument_index(self.instruments.len() - 1))
     }
@@ -557,24 +531,13 @@ impl Bank {
     ///
     /// # Errors
     ///
-    /// [`BankError::NoSuchSample`], [`BankError::NoRom`], or what a zone that uses the sample
-    /// would be refused for with the new one.
+    /// [`BankError::NoSuchSample`] or [`BankError::NoRom`].
     pub fn set_sample(&mut self, index: SampleIndex, sample: Sample) -> Result<(), BankError> {
         self.check_sample(&sample)?;
-        let missing = BankError::NoSuchSample { index: index.get() };
         let slot = self.samples.get_mut(index.get()).and_then(Option::as_mut);
-        let slot = slot.ok_or(missing)?;
-        let old = core::mem::replace(&mut slot.sample, sample);
-        let used = self
-            .instruments()
-            .filter(|(_, i)| i.zones.iter().any(|z| z.sample == index))
-            .try_for_each(|(at, i)| self.check_instrument(i, Some(at)));
-        if used.is_err()
-            && let Some(slot) = self.samples.get_mut(index.get()).and_then(Option::as_mut)
-        {
-            slot.sample = old;
-        }
-        used
+        let slot = slot.ok_or(BankError::NoSuchSample { index: index.get() })?;
+        slot.sample = sample;
+        Ok(())
     }
 
     /// Puts `instrument` in place of the one at `index`.
@@ -587,7 +550,7 @@ impl Bank {
         index: InstrumentIndex,
         instrument: Instrument,
     ) -> Result<(), BankError> {
-        self.check_instrument(&instrument, Some(index))?;
+        self.check_instrument(&instrument)?;
         let slot = self
             .instruments
             .get_mut(index.get())

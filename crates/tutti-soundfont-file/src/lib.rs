@@ -51,7 +51,8 @@
 //! file holds to it: the minimum lengths of §7.10 and the eight points around a loop of §6.3
 //! (refused by name, or rewritten for a loop no zone plays), and the ROM identification of §5.4
 //! and §5.5. Where it words one as advice, the items say what is done:
-//! [`Pcm::looped`] (matching points around a loop), [`InfoText::date`] and [`InfoText::tools`].
+//! [`Pcm::looped`] and [`Bank::match_loop_points`] (matching points around a loop, which
+//! reading leaves as they are), [`InfoText::date`] and [`InfoText::tools`].
 //! A rate is a [`SampleHz`], any but 0: the span §7.10 advises keeping to is for hardware. The rules about the whole
 //! bank are checked when it is written, so that a bank that was read can break one and be put
 //! right: a stereo pair that is in one instrument, once for each note (§7.10). Unique names and

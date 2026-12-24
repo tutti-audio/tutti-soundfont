@@ -275,8 +275,8 @@ impl Pcm {
     }
 
     /// A sample with no loop set: its header states the widest loop it may have, 8 points in
-    /// from each end, and the points are kept as they are. A zone cannot loop it until
-    /// [`looped`](Self::looped) has set a loop, unless its points already match.
+    /// from each end, and the points are kept as they are. [`looped`](Self::looped)
+    /// sets a loop and makes its points match.
     ///
     /// # Errors
     ///

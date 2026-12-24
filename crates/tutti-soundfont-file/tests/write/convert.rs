@@ -2,8 +2,8 @@
 
 use crate::text;
 use tutti_soundfont_file::{
-    Bank, BankError, Change, ChunkId, Content, EncodeError, Ignored, Pcm, Points, SampleChannel,
-    SampleFault, SampleSource, Sf2, parse,
+    Bank, BankError, Change, ChunkId, Content, EncodeError, Ignored, Pcm, Points, RepairError,
+    SampleChannel, SampleFault, SampleSource, Sf2, parse,
 };
 use tutti_soundfont_file_testing::{
     Bank as File, Instrument, Preset, Sample, amount, instrument, sample, stream, version, zone,
@@ -407,15 +407,44 @@ fn a_link_that_cannot_be_written_leaves_its_sample_mono() {
 
 /// Spec: sf2/6.3#2
 #[test]
-fn a_loop_a_zone_plays_is_matched_and_listed() {
+fn a_loop_a_zone_plays_keeps_the_points_it_was_read_with() {
     let mut file = File::default();
-    let (_, changes) = convert(&file);
-    assert_eq!(changes, []);
     file.instruments[0].zones = vec![zone([amount(54, 1), sample(0)])];
-    let (bank, changes) = convert(&file);
-    assert_eq!(changes, [Change::LoopMatched { sample: 0 }]);
+    let (mut bank, changes) = convert(&file);
+    assert_eq!(changes, []);
+    let read: Vec<i16> = (1..=48).collect();
+    assert_eq!(pcm(&bank, 0).points(), Points::Short(read.clone()));
+    let (bytes, written) = bank.to_vec().expect("written");
+    assert_eq!(written, []);
+    let sf2 = parse(&bytes).expect("read again");
+    assert_eq!(stored_points(&sf2, 0).0[..48], read);
+
+    // Matched when asked, and only then: the loop is 8 to 40.
+    let (at, _) = bank.samples().next().expect("a sample");
+    assert_eq!(bank.match_loop_points(at), Ok(true));
+    let mut expected = read;
+    expected.copy_within(4..13, 36);
+    assert_eq!(pcm(&bank, 0).points(), Points::Short(expected));
     assert!(pcm(&bank, 0).is_matched());
-    assert_eq!(bank.instruments().count(), 1);
+    assert_eq!(bank.match_loop_points(at), Ok(false));
+}
+
+#[test]
+fn points_under_a_minimum_are_not_matched() {
+    let (mut bank, _) = convert(&two(Sample {
+        name: "second",
+        points: [0, 48, 7, 40],
+        ..Sample::default()
+    }));
+    let before = bank.clone();
+    let (at, _) = bank.samples().nth(1).expect("kept");
+    assert_eq!(
+        bank.match_loop_points(at),
+        Err(RepairError::BelowMinimum {
+            fault: SampleFault::LoopStart
+        })
+    );
+    assert_eq!(bank, before);
 }
 
 #[test]
@@ -498,10 +527,7 @@ fn headers_over_one_range_share_one_copy_of_it() {
     // The same range, and ranges that only overlap.
     for step in [0, 2] {
         let (bank, changes) = convert(&many_headers(1_000, step, 4_096));
-        let matched = changes
-            .iter()
-            .filter(|c| matches!(c, Change::LoopMatched { .. }));
-        assert_eq!((matched.count(), changes.len()), (1_000, 1_000));
+        assert_eq!(changes, []);
         assert_eq!(bank.samples().count(), 1_000);
         assert_eq!(bank.stored_points(), 4_096, "step {step}");
     }
@@ -510,18 +536,23 @@ fn headers_over_one_range_share_one_copy_of_it() {
 /// Spec: sf2/6.3#2
 #[test]
 fn a_loop_forced_on_shared_points_is_that_samples_alone() {
-    let (bank, _) = convert(&many_headers(3, 0, 200));
+    let (mut bank, _) = convert(&many_headers(3, 0, 200));
+    let at: Vec<_> = bank.samples().map(|(at, _)| at).collect();
+    for &sample in &at[..2] {
+        assert_eq!(bank.match_loop_points(sample), Ok(true));
+    }
     let points = |at| match pcm(&bank, at).points() {
         Points::Short(points) => points,
         Points::Wide(_) => panic!("16-bit points"),
     };
     let ramp: Vec<i16> = (0..200).collect();
-    for at in 0..3 {
+    for at in 0..2 {
         // The loop runs from 8 + at to 192.
         let mut expected = ramp.clone();
         expected.copy_within(4 + at..13 + at, 188);
         assert_eq!(points(at), expected, "sample {at}");
     }
+    assert_eq!(points(2), ramp);
 }
 
 #[test]
