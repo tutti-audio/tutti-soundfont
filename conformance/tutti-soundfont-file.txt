@@ -109,3 +109,25 @@ sf2/10.5#1 | reader | permitted | §10.5 | covered | a value outside the useful 
 sf2/10.6#1 | reader | recommended | §10.6 | covered | an instrument or zone lacking a required parameter is ignored |
 sf2/10.7#1 | reader | required | §10.7 | covered | an enumerator illegal where it stands is ignored: instrument in an instrument, sampleID in a preset |
 sf2/11#1 | reader |  | §11 | informative | silicon banks in ROM and their header | §11: a ROM image format, which is not the file this crate reads
+
+# Version 3, the compressed extension. It has no official specification: none, and no erratum, was
+# found. The sources, paraphrased and cited by name in the section column:
+#   wiki       https://github.com/FluidSynth/fluidsynth/blob/master/doc/wiki/SoundFont3Format.md
+#   converter  https://github.com/musescore/sftools/blob/master/sfont.cpp (sf3convert)
+#   fluidsynth https://github.com/FluidSynth/fluidsynth/tree/master/src/sfloader
+#   polyphone  https://github.com/davy7125/polyphone/blob/master/sources/synth_core/sf2reader.cpp
+sf3/version#1 | reader | required | wiki File identification, converter | covered | a bank of major version 3 is read, whatever its minor version |
+sf3/version#2 | reader | required | fluidsynth | covered | a major version below 2 or above 3 is refused |
+sf3/type#1 | reader | required | wiki sfSampleType, converter | covered | bit 0x10 of the sample type marks a compressed sample |
+sf3/type#2 | reader | required | wiki sfSampleType, polyphone | covered | the flag aside, the type and the link of a compressed sample are read as in version 2 |
+sf3/type#3 | reader | required | fluidsynth, polyphone | covered | the flag means nothing in a version 2 file | the loader drops such a sample and Polyphone reads its type as undefined: it is listed and has no kind
+sf3/type#4 | reader | permitted | wiki sfSampleType | informative | a sample of an unknown, unsupported or broken encoding, or with several channels, makes what uses it unusable | wiki: found by decoding, which this crate does not do
+sf3/shdr#1 | reader | required | wiki sample data index fields, converter, fluidsynth, polyphone | covered | the start and end of a compressed sample count bytes from the start of smpl, the end one past the last | the wiki says the end names the last byte; the converter and both readers take one past, which is followed
+sf3/shdr#2 | reader | required | wiki sample data index fields, converter | covered | the loop points of a compressed sample count samples from the start of the decoded sample |
+sf3/shdr#3 | reader | required | wiki sample data index fields, fluidsynth | covered | an unflagged sample keeps the version 2 reading of all four points | Polyphone reads them as byte offsets with loops from the start; the wiki and the loader are followed
+sf3/shdr#4 | reader | required | wiki, fluidsynth | covered | a byte range outside smpl or empty is listed and gives no stream |
+sf3/loop#1 | reader | permitted | wiki sample data index fields | covered | a loop point past the decoded length is listed when the Ogg Vorbis framing states that length | reading: a loop lies within its sample; the length is the last page's granule position
+sf3/smpl#1 | reader | required | wiki Individually compressed samples, converter | covered | smpl may have an odd size, and it and the chunks around it may go without pad bytes |
+sf3/smpl#2 | writer | required | wiki Individually compressed samples | na-other-side | PCM samples come before the streams, which need no zero points after them | wiki: a rule for files being written; a reader goes by each header
+sf3/sm24#1 | reader | required | wiki 24-bit PCM samples, fluidsynth | covered | sm24 extends the PCM points from minor version 4, as in version 2 | the wiki is unsure of the size rule and suggests a shorter chunk; the loader's rule, the version 2 size, is followed
+sf3/link#1 | reader | recommended | wiki Sample Links | informative | the converter writes no sample links and other writers do | wiki: links are kept as written and read by the version 2 rules

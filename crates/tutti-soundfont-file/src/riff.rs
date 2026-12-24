@@ -18,6 +18,14 @@ fn id(data: &[u8]) -> Option<(ChunkId, &[u8])> {
     Some((ChunkId(*id), rest))
 }
 
+/// Whether a version 3 writer may leave out the pad byte after an odd chunk: `smpl`, and the
+/// `sdta` list and the RIFF chunk around it, whose sizes are then odd. A pad byte is a zero,
+/// which starts no chunk id, so the two layouts are told apart without knowing the version. A
+/// version 2 file with an odd `smpl` is refused for that size.
+fn may_be_unpadded(id: ChunkId, data: &[u8]) -> bool {
+    id == ChunkId(*b"smpl") || id == RIFF || (id == LIST && data.starts_with(b"sdta"))
+}
+
 /// The chunk at the start of `data` and what follows its pad byte. `parent` is named when not
 /// even a header is there.
 fn chunk(data: &[u8], parent: ChunkId) -> Result<(Chunk<'_>, &[u8]), ParseError> {
@@ -27,7 +35,9 @@ fn chunk(data: &[u8], parent: ChunkId) -> Result<(Chunk<'_>, &[u8]), ParseError>
     let cut = ParseError::Truncated { chunk: id };
     let size = usize::try_from(u32::from_le_bytes(*size)).map_err(|_| cut.clone())?;
     let (data, rest) = rest.split_at_checked(size).ok_or_else(|| cut.clone())?;
-    let rest = rest.get(size % 2..).ok_or(cut)?;
+    let unpadded = may_be_unpadded(id, data) && rest.first() != Some(&0);
+    let pad = if unpadded { 0 } else { size % 2 };
+    let rest = rest.get(pad..).ok_or(cut)?;
     Ok((Chunk { id, data }, rest))
 }
 

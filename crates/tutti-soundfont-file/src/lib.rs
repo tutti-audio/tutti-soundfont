@@ -1,5 +1,5 @@
-//! Reads SoundFont 2 compatible banks (*SoundFont Technical Specification* 2.04) into a
-//! validated model.
+//! Reads SoundFont 2 compatible banks (*SoundFont Technical Specification* 2.04), and the
+//! compressed version 3 banks that extend them, into a validated model.
 //!
 //! [`parse`] takes the bytes of a whole file and answers an [`Sf2`] or a [`ParseError`]. The
 //! crate does no input or output and no synthesis. It is `no_std` with `alloc`.
@@ -12,6 +12,24 @@
 //! chunk. A fault the specification says to ignore, or lets a reader ignore, is skipped and
 //! listed by [`Sf2::ignored`]; where the specification allows either rejecting the file or
 //! ignoring the fault (§10.4, §10.6, §10.7), it is ignored.
+//!
+//! # Version 3
+//!
+//! Version 3 stores samples as compressed streams, Ogg Vorbis in practice. It has no official
+//! specification; the reading here follows the [description FluidSynth keeps] of it, the
+//! [converter that defines it in practice] and what FluidSynth and Polyphone load. A
+//! sample's [`SampleSource`] says whether its four points are PCM ([`PcmSpan`]) or a byte
+//! range with its own loop ([`CompressedSpan`]), and [`SampleData::stream`] gives the bytes.
+//! Nothing is decoded: what only decoding shows (the channel count, the true length, a broken
+//! stream) is the decoder's to find.
+//!
+//! Where those sources disagree: the end of a byte range is one past its last byte
+//! ([`CompressedSpan`]); a sample without the flag keeps the version 2 reading, though
+//! Polyphone takes its points for byte offsets; and `sm24` keeps the version 2 size rule
+//! ([`SampleData`]).
+//!
+//! [description FluidSynth keeps]: https://github.com/FluidSynth/fluidsynth/blob/master/doc/wiki/SoundFont3Format.md
+//! [converter that defines it in practice]: https://github.com/musescore/sftools
 //!
 //! # What the model holds
 //!
@@ -49,6 +67,7 @@ mod generator;
 mod ignored;
 mod info;
 mod modulator;
+mod ogg;
 mod records;
 mod riff;
 mod sample;
@@ -68,7 +87,9 @@ pub use modulator::{
     Controller, Curve, Destination, Direction, Modulator, ModulatorIndex, Polarity, Source,
     SourceController, Transform,
 };
-pub use sample::{Name, SampleChannel, SampleHeader, SampleKind};
+pub use sample::{
+    CompressedSpan, Name, PcmSpan, SampleChannel, SampleHeader, SampleKind, SampleSource,
+};
 pub use sample_data::SampleData;
 pub use text::Text;
 pub use zone::{

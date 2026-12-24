@@ -4,6 +4,39 @@
 //! terminal records and the indices computed, which a test can then damage; [`Chunk::bytes`]
 //! writes the file.
 
+/// An Ogg page as the parser reads one. Its checksum and sequence number are left zero.
+///
+/// # Panics
+///
+/// If `body` is longer than a page's 255 segments hold.
+pub fn page(flags: u8, position: i64, body: &[u8]) -> Vec<u8> {
+    let mut table = vec![255; body.len() / 255];
+    table.push(u8::try_from(body.len() % 255).expect("below 255"));
+    let mut out = b"OggS".to_vec();
+    out.extend([0, flags]);
+    out.extend(position.to_le_bytes());
+    out.extend([0; 12]);
+    out.push(u8::try_from(table.len()).expect("a page's segments"));
+    out.extend(table);
+    out.extend(body);
+    out
+}
+
+/// The shape of an Ogg Vorbis stream of `frames` samples: a first page that opens with the
+/// Vorbis identification signature, a page of more than one segment, and an end-of-stream page
+/// whose granule position is `frames`. Nothing of it can be decoded.
+pub fn stream(frames: i64) -> Vec<u8> {
+    [
+        page(2, 0, b"\x01vorbis"),
+        page(0, 0, &[0; 300]),
+        page(4, frames, &[0; 7]),
+    ]
+    .concat()
+}
+
+/// The number of samples the stream of [`Bank::compressed`] states.
+pub const FRAMES: u32 = 200;
+
 /// `sfGenOper` values a test names (§8.1.3).
 pub mod generator {
     /// `instrument`.
@@ -204,6 +237,37 @@ impl Default for Bank {
     }
 }
 
+impl Bank {
+    /// A sound version 3.1 bank: the default one with its sample compressed, a [`stream`] of
+    /// [`FRAMES`] samples as the whole of `smpl`.
+    pub fn compressed() -> Self {
+        let tone = stream(i64::from(FRAMES));
+        let mut bank = Self {
+            samples: vec![Sample::compressed(0, tone.len())],
+            smpl: Some(tone),
+            ..Self::default()
+        };
+        bank.info[0].1 = version(3, 1);
+        bank
+    }
+}
+
+impl Sample {
+    /// A mono compressed sample in the `length` bytes at `first`, looped over samples 8 to 40.
+    ///
+    /// # Panics
+    ///
+    /// If the bytes do not fit 32-bit offsets.
+    pub fn compressed(first: usize, length: usize) -> Self {
+        let byte = |at: usize| u32::try_from(at).expect("an offset in 32 bits");
+        Self {
+            points: [byte(first), byte(first + length), 8, 40],
+            kind: 0x11,
+            ..Self::default()
+        }
+    }
+}
+
 /// The four bytes of an `sfVersionTag`.
 pub fn version(major: u16, minor: u16) -> Vec<u8> {
     [major.to_le_bytes(), minor.to_le_bytes()].concat()
@@ -359,6 +423,8 @@ pub struct Chunk {
     pub data: Vec<u8>,
     /// Its sub-chunks, when it has a form.
     pub chunks: Vec<Chunk>,
+    /// Whether an odd size is followed by the pad byte, as RIFF has it.
+    pub pad: bool,
 }
 
 impl Chunk {
@@ -369,6 +435,7 @@ impl Chunk {
             form: None,
             data,
             chunks: Vec::new(),
+            pad: true,
         }
     }
 
@@ -379,6 +446,7 @@ impl Chunk {
             form: Some(form),
             data: Vec::new(),
             chunks,
+            pad: true,
         }
     }
 
@@ -409,7 +477,8 @@ impl Chunk {
             .data
     }
 
-    /// The chunk as it is written: id, size, form or data, and a pad byte after an odd size.
+    /// The chunk as it is written: id, size, form or data, and a pad byte after an odd size
+    /// unless [`pad`](Self::pad) is false.
     ///
     /// # Panics
     ///
@@ -425,7 +494,7 @@ impl Chunk {
         let size = u32::try_from(body.len()).expect("a size in 32 bits");
         let mut out = [self.id, size.to_le_bytes()].concat();
         out.extend(&body);
-        if body.len() % 2 == 1 {
+        if self.pad && body.len() % 2 == 1 {
             out.push(0);
         }
         out

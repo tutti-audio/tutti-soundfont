@@ -131,7 +131,7 @@ fn ifil_is_required_and_four_bytes() {
 /// Spec: sf2/1.4#1
 #[test]
 fn another_major_version_is_refused() {
-    for major in [1, 3] {
+    for major in [1, 4] {
         let mut bank = Bank::default();
         bank.info[0].1 = version(major, 1);
         let other = ParseError::UnsupportedVersion {

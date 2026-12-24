@@ -3,6 +3,7 @@
 mod info;
 mod modulators;
 mod samples;
+mod sf3;
 mod std_traits;
 mod structure;
 mod zones;

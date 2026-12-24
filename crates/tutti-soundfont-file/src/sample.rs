@@ -2,13 +2,17 @@
 
 use crate::error::ParseError;
 use crate::ignored::{Ignored, Log, Place};
+use crate::info::Version;
+use crate::ogg;
 use crate::records::SampleRecord;
+use crate::sample_data::SampleData;
 use crate::text::Text;
 use crate::zone::SampleIndex;
 use alloc::vec::Vec;
 use core::fmt;
+use core::ops::Range;
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_units::{Cents, SampleRate, Samples};
+use tutti_units::{Cents, SampleRate};
 
 /// The rate a stated 0 reads as.
 const LEAST_PRACTICAL_RATE: u32 = 400;
@@ -23,6 +27,8 @@ const MONO: u16 = 1;
 const RIGHT: u16 = 2;
 const LEFT: u16 = 4;
 const LINKED: u16 = 8;
+/// The bit of `sfSampleType` that marks a compressed sample in a version 3 file.
+const COMPRESSED: u16 = 0x10;
 
 /// The name of a preset, an instrument or a sample: 20 bytes of ASCII, padded at the end with
 /// zero bytes (§7.2). Names are case-sensitive and need not be unique.
@@ -69,13 +75,11 @@ pub struct SampleKind {
     pub rom: bool,
 }
 
-/// A sample header (`sfSample`, §7.10). The four points count from the start of the sample data,
-/// or of the ROM, and are as written: a point outside the data is listed as
+/// The points of a sample stored as PCM, counted in sample data points from where the sample
+/// data, or the ROM, begins. They are as written: a point outside the data is listed as
 /// [`Ignored::SampleBounds`] and kept.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SampleHeader {
-    /// The name.
-    pub name: Name,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct PcmSpan {
     /// The first point.
     pub start: u32,
     /// The point past the last: the first of the zero points that follow the sample.
@@ -84,6 +88,55 @@ pub struct SampleHeader {
     pub loop_start: u32,
     /// The point past the loop, which sounds the same as the one at `loop_start`.
     pub loop_end: u32,
+}
+
+/// Where a compressed sample of a version 3 file is, and its loop.
+///
+/// The header's start and end count bytes from the start of `smpl`, and the loop points count
+/// samples from the start of this sample once decoded. The end is read as one past the last
+/// byte: the description of the format says it names the last byte, but the converter that
+/// defines the format in practice and the readers of it take one past. The encoding is not
+/// stated by the file; Ogg Vorbis is the one in use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct CompressedSpan {
+    /// The stream's first byte.
+    pub first_byte: u32,
+    /// The byte past its last.
+    pub end_byte: u32,
+    /// The first sample of the loop, in the decoded sample.
+    pub decoded_loop_start: u32,
+    /// The sample past the loop, in the decoded sample.
+    pub decoded_loop_end: u32,
+}
+
+impl CompressedSpan {
+    /// The stream's bytes, counted from the start of `smpl`.
+    #[must_use]
+    pub fn byte_range(self) -> Range<usize> {
+        let index = |byte| usize::try_from(byte).unwrap_or(usize::MAX);
+        index(self.first_byte)..index(self.end_byte)
+    }
+}
+
+/// How a sample is stored, which decides what its header's four points mean.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SampleSource {
+    /// Points of the sample data or of the ROM.
+    Pcm(PcmSpan),
+    /// A compressed stream in the sample data. Only a version 3 file has one.
+    Compressed(CompressedSpan),
+}
+
+/// A sample header (`sfSample`, §7.10).
+///
+/// The converter that defines version 3 writes 0 as every sample's link, so the sides of a
+/// stereo pair it wrote are listed as [`Ignored::SampleLink`] and read as mono.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SampleHeader {
+    /// The name.
+    pub name: Name,
+    /// Where the sample is.
+    pub source: SampleSource,
     /// The rate the points were taken at. A stated 0 reads as 400 Hz.
     ///
     /// §7.10 makes 0 illegal and has a reader use the closest practical rate in place of an
@@ -110,11 +163,15 @@ fn channel_type(kind: u16) -> Option<u16> {
 /// The headers, without the terminal record.
 pub(crate) fn read(
     records: &[SampleRecord],
-    frames: Samples,
+    version: Version,
+    data: SampleData<'_>,
     has_irom: bool,
     log: &mut Log,
 ) -> Result<Vec<SampleHeader>, ParseError> {
     let records = &records[..records.len().saturating_sub(1)];
+    // The flag is no part of the type in a version 3 file; in version 2 it makes it undefined.
+    let flag = if version.major == 3 { COMPRESSED } else { 0 };
+    let frames = data.frames().get();
     let mut out = Vec::with_capacity(records.len());
     for (record, sample) in records.iter().enumerate() {
         let rom = sample.kind & ROM != 0;
@@ -122,12 +179,43 @@ pub(crate) fn read(
             return Err(ParseError::RomWithoutIrom { sample: record });
         }
         let mut ignore = |what| log.push(Place::Shdr, record, what);
+        let flagged = sample.kind & COMPRESSED != 0;
+        let compressed = flagged && version.major == 3;
 
-        let points = [sample.end, sample.loop_start, sample.loop_end, sample.start];
-        let outside = |point: u32| usize::try_from(point).map_or(true, |p| p > frames.get());
-        if !rom && (points.into_iter().any(outside) || sample.start > sample.end) {
-            ignore(Ignored::SampleBounds { record });
-        }
+        let source = if compressed {
+            let span = CompressedSpan {
+                first_byte: sample.start,
+                end_byte: sample.end,
+                decoded_loop_start: sample.loop_start,
+                decoded_loop_end: sample.loop_end,
+            };
+            // A compressed ROM sample has no bytes here to look at.
+            if !rom {
+                match data.stream(span) {
+                    None => ignore(Ignored::StreamBounds { record }),
+                    Some(stream) => {
+                        let last = span.decoded_loop_start.max(span.decoded_loop_end);
+                        if ogg::vorbis_frames(stream).is_some_and(|n| u64::from(last) > n) {
+                            ignore(Ignored::StreamLoop { record });
+                        }
+                    }
+                }
+            }
+            SampleSource::Compressed(span)
+        } else {
+            let points = [sample.end, sample.loop_start, sample.loop_end, sample.start];
+            let outside = |point: u32| usize::try_from(point).map_or(true, |p| p > frames);
+            let wrong = points.into_iter().any(outside) || sample.start > sample.end;
+            if !rom && !flagged && wrong {
+                ignore(Ignored::SampleBounds { record });
+            }
+            SampleSource::Pcm(PcmSpan {
+                start: sample.start,
+                end: sample.end,
+                loop_start: sample.loop_start,
+                loop_end: sample.loop_end,
+            })
+        };
 
         let rate = if sample.rate == 0 {
             ignore(Ignored::SampleRate { record });
@@ -142,11 +230,11 @@ pub(crate) fn read(
             MIDDLE_C
         });
 
-        let channel = channel_type(sample.kind).map(|channel| {
+        let channel = channel_type(sample.kind & !flag).map(|channel| {
             let linked = || {
                 let other = usize::from(sample.link);
                 let target = records.get(other).filter(|_| other != record)?;
-                let side = channel_type(target.kind);
+                let side = channel_type(target.kind & !flag);
                 let fits = match channel {
                     LEFT => side == Some(RIGHT),
                     RIGHT => side == Some(LEFT),
@@ -167,20 +255,21 @@ pub(crate) fn read(
                 _ => SampleChannel::Linked(other),
             }
         });
-        if channel.is_none() {
+        if flagged && !compressed {
+            ignore(Ignored::CompressedInVersion2 { record });
+        } else if channel.is_none() || (compressed && rom) {
             ignore(Ignored::SampleType { record });
         }
+        // No source describes a compressed sample in a ROM.
+        let usable = channel.filter(|_| !(compressed && rom));
 
         out.push(SampleHeader {
             name: Name::new(sample.name),
-            start: sample.start,
-            end: sample.end,
-            loop_start: sample.loop_start,
-            loop_end: sample.loop_end,
+            source,
             rate: SampleRate::from_hz(rate).unwrap_or(SampleRate::DEFAULT),
             original_key: key,
             correction: Cents::new(f64::from(sample.correction)),
-            kind: channel.map(|channel| SampleKind { channel, rom }),
+            kind: usable.map(|channel| SampleKind { channel, rom }),
         });
     }
     Ok(out)

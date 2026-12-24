@@ -138,7 +138,7 @@ fn what_was_ignored_displays_as_a_phrase() {
     let chunk = ChunkId(*b"INAM");
     let level = Level::Preset;
     let record = 7;
-    let rows: [(Ignored, &str); 31] = [
+    let rows: [(Ignored, &str); 34] = [
         (
             I::InfoChunk { chunk },
             "an unknown or repeated INAM chunk in the INFO list",
@@ -263,6 +263,18 @@ fn what_was_ignored_displays_as_a_phrase() {
         (
             I::SampleBounds { record },
             "shdr record 7 has points outside the sample data or out of order",
+        ),
+        (
+            I::CompressedInVersion2 { record },
+            "shdr record 7 is flagged as compressed in a version 2 file",
+        ),
+        (
+            I::StreamBounds { record },
+            "shdr record 7 has a byte range that is empty or outside the sample data",
+        ),
+        (
+            I::StreamLoop { record },
+            "shdr record 7 has loop points past the decoded length of its stream",
         ),
         (
             I::SampleRate { record },

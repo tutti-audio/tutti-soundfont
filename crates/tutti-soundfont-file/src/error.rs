@@ -77,9 +77,9 @@ pub enum ParseError {
         /// Its size in bytes.
         size: usize,
     },
-    /// The major version is not 2: a SoundFont 1.x file is a different format (§1.4), and no
-    /// other major version is described. §5.1 has the version tell a reader whether it can use
-    /// the file's format.
+    /// The major version is not 2 or 3. A SoundFont 1.x file is a different format (§1.4);
+    /// 3 is the compressed extension; no other is described. §5.1 has the version tell a reader
+    /// whether it can use the file's format.
     #[error("SoundFont version {}.{} is not supported", version.major, version.minor)]
     UnsupportedVersion {
         /// The version `ifil` states.
@@ -129,7 +129,8 @@ pub enum ParseError {
         /// The sample header's index.
         sample: usize,
     },
-    /// `smpl` holds an odd number of bytes (§6).
+    /// `smpl` of a version 2 file holds an odd number of bytes (§6). A version 3 file's may, for
+    /// its compressed streams.
     #[error("smpl has an odd size of {size}")]
     OddSampleData {
         /// Its size in bytes.

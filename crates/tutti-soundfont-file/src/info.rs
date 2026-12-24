@@ -27,7 +27,8 @@ pub struct Version {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Info<'a> {
-    /// `ifil`: the version of the specification the file follows. Its `major` is 2.
+    /// `ifil`: the version of the format the file follows. Its `major` is 2, or 3 for a bank
+    /// that may hold compressed samples.
     pub version: Version,
     /// `isng`: the sound engine the bank was made for, `EMU8000` when the chunk is absent or
     /// unterminated.
@@ -110,7 +111,7 @@ pub(crate) fn read<'a>(list: &'a [u8], log: &mut Log) -> Result<Read<'a>, ParseE
 
     let (_, ifil) = found[IFIL].ok_or(ParseError::MissingChunk { chunk: name(IFIL) })?;
     let version_tag = version(ifil).ok_or(ParseError::VersionSize { size: ifil.len() })?;
-    if version_tag.major != 2 {
+    if !matches!(version_tag.major, 2 | 3) {
         return Err(ParseError::UnsupportedVersion {
             version: version_tag,
         });

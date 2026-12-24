@@ -2,7 +2,9 @@
 
 use crate::{one_ignored, read, refused};
 use tutti_midi1::channel_voice::NoteNumber;
-use tutti_soundfont_file::{Ignored, ParseError, SampleChannel, SampleHeader};
+use tutti_soundfont_file::{
+    Ignored, ParseError, PcmSpan, SampleChannel, SampleHeader, SampleSource,
+};
 use tutti_soundfont_file_testing::{Bank, Sample};
 use tutti_units::{Cents, SampleRate};
 
@@ -31,6 +33,13 @@ fn one(sample: Sample) -> (SampleHeader, Ignored) {
     (sf2.samples()[0], what)
 }
 
+fn pcm(header: SampleHeader) -> PcmSpan {
+    let SampleSource::Pcm(span) = header.source else {
+        panic!("a PCM sample, not {:?}", header.source);
+    };
+    span
+}
+
 fn kind_and_link(kind: u16, link: u16) -> Sample {
     Sample {
         kind,
@@ -52,8 +61,13 @@ fn a_header_states_points_rate_key_and_correction() {
     }]));
     let header = sf2.samples()[0];
     assert_eq!(header.name.as_text().to_bytes(), b"twenty characters ok");
-    let points = [header.start, header.end, header.loop_start, header.loop_end];
-    assert_eq!(points, [1, 47, 9, 41]);
+    let span = PcmSpan {
+        start: 1,
+        end: 47,
+        loop_start: 9,
+        loop_end: 41,
+    };
+    assert_eq!(header.source, SampleSource::Pcm(span));
     assert_eq!(header.rate, SampleRate::from_hz(96_000).unwrap());
     assert_eq!(header.original_key, NoteNumber::new(127).unwrap());
     assert_eq!(header.correction, Cents::new(-4.0));
@@ -120,7 +134,7 @@ fn a_link_that_names_no_partner_reads_as_mono() {
 
 #[test]
 fn an_undefined_sample_type_has_no_kind() {
-    for kind in [0, 3, 16, ROM, ROM | 5] {
+    for kind in [0, 3, 32, ROM, ROM | 5] {
         let (header, what) = one(kind_and_link(kind, 0));
         assert_eq!(what, Ignored::SampleType { record: 0 }, "{kind}");
         assert_eq!(header.kind, None);
@@ -148,7 +162,7 @@ fn a_point_outside_the_sample_data_is_listed() {
         };
         let (header, what) = one(sample);
         assert_eq!(what, Ignored::SampleBounds { record: 0 }, "{points:?}");
-        assert_eq!(header.end, points[1]);
+        assert_eq!(pcm(header).end, points[1]);
     }
     // A ROM sample's points are the ROM's.
     let rom = Sample {

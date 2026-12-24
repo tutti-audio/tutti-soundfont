@@ -7,7 +7,7 @@ description = "Reads SoundFont 2 compatible banks into a validated model: no I/O
 license.workspace = true
 repository.workspace = true
 readme = "README.md"
-keywords = ["soundfont", "sf2", "audio", "parser", "no_std"]
+keywords = ["soundfont", "sf2", "sf3", "parser", "no_std"]
 categories = ["multimedia::audio", "parser-implementations", "no-std"]
 exclude = ["tests/"]
 

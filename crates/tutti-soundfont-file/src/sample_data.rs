@@ -4,11 +4,12 @@ use crate::error::{ChunkId, ParseError};
 use crate::ignored::{Ignored, Log, LowBytesFault, Place};
 use crate::info::Version;
 use crate::riff;
+use crate::sample::CompressedSpan;
 use tutti_buffers::I24;
 use tutti_units::Samples;
 
-/// The first version whose `sm24` counts (§6.2).
-const WIDE: Version = Version { major: 2, minor: 4 };
+/// The first minor version whose `sm24` counts (§6.2), of major version 2 and 3 alike.
+const WIDE_MINOR: u16 = 4;
 
 /// The sample data of a bank, borrowed from the file: the 16-bit points of `smpl` and, when
 /// §6.2 lets it count, one low byte per point from `sm24`.
@@ -16,12 +17,22 @@ const WIDE: Version = Version { major: 2, minor: 4 };
 /// `sm24` counts when the file is version 2.04 or later, has `smpl`, and the chunk's size is
 /// half that of `smpl`, plus one byte when that half is odd (§6.2). The extra byte is read as
 /// part of the chunk's own size, not only the RIFF pad that follows it.
+///
+/// In a version 3 file `smpl` may hold compressed streams beside the PCM points, which come
+/// first. [`points`](Self::points) reads the whole chunk as points, so only the ranges a
+/// [`PcmSpan`](crate::PcmSpan) names are samples; a stream's bytes come from
+/// [`stream`](Self::stream). `sm24` counts in a version 3 file from minor version 4, at the
+/// same size; its bytes beside the streams mean nothing. The description of the format suggests
+/// that a writer may give it only the PCM points; such a chunk is listed as
+/// [`LowBytesFault::Size`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SampleData<'a> {
     /// The points of `smpl`, little-endian.
     high: &'a [[u8; 2]],
     /// When present, as long as `high`.
     low: Option<&'a [u8]>,
+    /// The whole of `smpl`.
+    bytes: &'a [u8],
 }
 
 impl<'a> SampleData<'a> {
@@ -29,6 +40,14 @@ impl<'a> SampleData<'a> {
     #[must_use]
     pub fn frames(&self) -> Samples {
         Samples::new(self.high.len())
+    }
+
+    /// The bytes of a compressed sample, or `None` if its range is empty or outside `smpl`.
+    #[must_use]
+    pub fn stream(&self, span: CompressedSpan) -> Option<&'a [u8]> {
+        self.bytes
+            .get(span.byte_range())
+            .filter(|stream| !stream.is_empty())
     }
 
     /// The least significant byte of each 24-bit point, from `sm24`.
@@ -59,13 +78,13 @@ pub(crate) fn read<'a>(
     let [smpl, sm24] = riff::ordered(&riff::chunks(list, sdta)?, ids, sdta)?;
     let bytes = smpl.unwrap_or_default();
     let (high, odd) = bytes.as_chunks::<2>();
-    if !odd.is_empty() {
+    if version.major == 2 && !odd.is_empty() {
         return Err(ParseError::OddSampleData { size: bytes.len() });
     }
     let low = sm24.and_then(|low| {
         let fault = if smpl.is_none() {
             LowBytesFault::NoSampleData
-        } else if version < WIDE {
+        } else if version.minor < WIDE_MINOR {
             LowBytesFault::Version
         } else if low.len() != high.len().next_multiple_of(2) {
             LowBytesFault::Size
@@ -75,5 +94,5 @@ pub(crate) fn read<'a>(
         log.push(Place::SampleData, 0, Ignored::LowBytes { fault });
         None
     });
-    Ok(SampleData { high, low })
+    Ok(SampleData { high, low, bytes })
 }

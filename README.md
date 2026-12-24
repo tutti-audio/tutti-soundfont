@@ -4,7 +4,8 @@
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](Cargo.toml)
 
-SoundFont 2 compatible banks in Rust, written from the *SoundFont Technical Specification* 2.04.
+SoundFont 2 compatible banks in Rust, written from the *SoundFont Technical Specification* 2.04,
+and their compressed version 3 extension.
 No crate here opens a file, a device or a thread: a bank is read from bytes the caller has.
 
 "SoundFont" is a trademark registered to E-mu Systems, Inc. These crates are not affiliated with

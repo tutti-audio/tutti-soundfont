@@ -242,6 +242,24 @@ pub enum Ignored {
         /// The `shdr` record.
         record: usize,
     },
+    /// A sample flagged as compressed in a version 2 file, where the flag makes an undefined
+    /// type: its [`kind`](crate::SampleHeader::kind) is `None`.
+    CompressedInVersion2 {
+        /// The `shdr` record.
+        record: usize,
+    },
+    /// A compressed sample whose byte range is empty or outside `smpl`:
+    /// [`SampleData::stream`](crate::SampleData::stream) answers `None` for it.
+    StreamBounds {
+        /// The `shdr` record.
+        record: usize,
+    },
+    /// A compressed sample with a loop point past the length its Ogg Vorbis stream decodes to.
+    /// It is listed only when the stream states that length; the points are kept as written.
+    StreamLoop {
+        /// The `shdr` record.
+        record: usize,
+    },
     /// A sample rate of 0, read as 400 (§7.10).
     SampleRate {
         /// The `shdr` record.
@@ -352,6 +370,18 @@ impl fmt::Display for Ignored {
             Self::SampleBounds { record } => write!(
                 f,
                 "shdr record {record} has points outside the sample data or out of order"
+            ),
+            Self::CompressedInVersion2 { record } => write!(
+                f,
+                "shdr record {record} is flagged as compressed in a version 2 file"
+            ),
+            Self::StreamBounds { record } => write!(
+                f,
+                "shdr record {record} has a byte range that is empty or outside the sample data"
+            ),
+            Self::StreamLoop { record } => write!(
+                f,
+                "shdr record {record} has loop points past the decoded length of its stream"
             ),
             Self::SampleRate { record } => {
                 write!(f, "shdr record {record} has a rate of 0, read as 400 Hz")

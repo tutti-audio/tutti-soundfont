@@ -94,7 +94,7 @@ impl Index<SampleIndex> for Sf2<'_> {
 /// # Errors
 ///
 /// A [`ParseError`] for a file that is structurally unsound (§3.3, §10.1, §10.2) or that is not
-/// a version 2 file.
+/// a version 2 or 3 file.
 pub fn parse(bytes: &[u8]) -> Result<Sf2<'_>, ParseError> {
     let [info, sdta, pdta] = riff::lists(bytes)?;
     let mut log = Log::default();
@@ -102,7 +102,8 @@ pub fn parse(bytes: &[u8]) -> Result<Sf2<'_>, ParseError> {
     let sample_data = sample_data::read(sdta, info.info.version, &mut log)?;
     let hydra = records::read(pdta)?;
     zone::check(&hydra)?;
-    let samples = sample::read(&hydra.shdr, sample_data.frames(), info.has_irom, &mut log)?;
+    let version = info.info.version;
+    let samples = sample::read(&hydra.shdr, version, sample_data, info.has_irom, &mut log)?;
     let instruments = zone::instruments(&hydra, samples.len(), &mut log)?;
     let presets = zone::presets(&hydra, instruments.len(), &mut log)?;
     Ok(Sf2 {
