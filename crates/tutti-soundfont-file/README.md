@@ -5,8 +5,9 @@ compressed version 3 (SF3) banks that extend them, into a validated model. It op
 `std` feature, off by default, adds `Bank::read` and `Bank::write` over `std::io`.
 
 A `Bank` owns its samples and records, to make or change a bank: every change is checked against
-what a file may state, and it is written as a version 2.04 file. A bank that was read becomes
-one, with what cannot be carried over left out and listed. Compressed samples are not written.
+what a file may state. A bank that was read becomes one, with what cannot be carried over left
+out and listed. It is written as a version 2.04 file, or as a version 3 file when a sample is
+compressed; a compressed sample that was read is written byte for byte, not encoded again.
 
 "SoundFont" is a trademark registered to E-mu Systems, Inc. This crate is not affiliated with or
 endorsed by E-mu Systems or Creative Technology.

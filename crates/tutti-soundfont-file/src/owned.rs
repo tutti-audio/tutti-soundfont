@@ -298,12 +298,31 @@ impl Bank {
     /// How many sample points the bank keeps in memory: the points of its PCM samples, those
     /// that samples share counted once. A bank made by [`from_sf2`](Self::from_sf2) keeps no
     /// more than the file's sample data, however many headers name it.
+    ///
+    /// Compressed samples are not counted here: see
+    /// [`stored_stream_bytes`](Self::stored_stream_bytes).
     #[must_use]
     pub fn stored_points(&self) -> usize {
         let blocks: BTreeMap<_, _> = present(&self.samples)
             .filter_map(|(_, slot)| match &slot.sample.content {
                 Content::Pcm(pcm) => Some((pcm.block().address(), pcm.block().len())),
-                Content::Rom(_) => None,
+                Content::Stream(_) | Content::Rom(_) => None,
+            })
+            .collect();
+        blocks.values().sum()
+    }
+
+    /// How many bytes of compressed streams the bank keeps in memory, those that samples share
+    /// counted once, as [`stored_points`](Self::stored_points) counts points.
+    #[must_use]
+    pub fn stored_stream_bytes(&self) -> usize {
+        let blocks: BTreeMap<_, _> = present(&self.samples)
+            .filter_map(|(_, slot)| match &slot.sample.content {
+                Content::Stream(stream) => {
+                    let block = stream.block();
+                    Some((block.as_ptr() as usize, block.len()))
+                }
+                Content::Pcm(_) | Content::Rom(_) => None,
             })
             .collect();
         blocks.values().sum()

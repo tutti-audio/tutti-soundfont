@@ -9,10 +9,13 @@ use crate::error::ChunkId;
 use crate::generator::SampleGenerators;
 use crate::ignored::Ignored;
 use crate::info::Info;
+use crate::ogg;
 use crate::owned::{Bank, BankError, Slot, instrument_index, linked_to, played_loop, sample_index};
-use crate::sample::{Name, PcmSpan, SampleChannel, SampleHeader, SampleSource};
+use crate::sample::{CompressedSpan, Name, PcmSpan, SampleChannel, SampleHeader, SampleSource};
+use crate::stream::Stream;
 use crate::text::{InfoText, Text};
 use crate::zone::{Instrument, InstrumentZone};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::ops::Range;
 use tutti_midi1::channel_voice::NoteNumber;
@@ -138,12 +141,21 @@ fn info(read: &Info<'_>, name: InfoText<255>, changes: &mut Vec<Change>) -> Bank
     info
 }
 
-/// Where a sample that is kept has its points: the file's sample data, or the ROM.
+/// Where a sample that is kept has its points: the file's sample data, as points or as a
+/// compressed stream, or the ROM.
 enum Kept {
     Pcm {
         /// The points of the file's sample data.
         data: Range<usize>,
         /// The loop, counted from the first of them.
+        range: Range<u32>,
+    },
+    Stream {
+        /// The bytes of the file's `smpl`.
+        bytes: Range<usize>,
+        /// The number of points they decode to.
+        length: u32,
+        /// The loop, in those points.
         range: Range<u32>,
     },
     Rom(RomSpan),
@@ -177,18 +189,35 @@ fn pcm(sf2: &Sf2<'_>, span: PcmSpan) -> Result<Kept, SampleFault> {
     })
 }
 
+/// The bytes, length and loop of a header of a compressed sample.
+fn stream(sf2: &Sf2<'_>, span: CompressedSpan) -> Result<Kept, SampleFault> {
+    let bytes = sf2.sample_data().stream(span).ok_or(SampleFault::Bounds)?;
+    if ogg::vorbis_channels(bytes).ok_or(SampleFault::Stream)? != 1 {
+        return Err(SampleFault::Channels);
+    }
+    let frames = ogg::vorbis_frames(bytes).ok_or(SampleFault::Stream)?;
+    let length = check_length(usize::try_from(frames).map_err(|_| SampleFault::Long)?)?;
+    let range = span.decoded_loop_start..span.decoded_loop_end;
+    check_loop(length.into(), range.start.into(), range.end.into())?;
+    Ok(Kept::Stream {
+        bytes: span.byte_range(),
+        length,
+        range,
+    })
+}
+
 fn header(sf2: &Sf2<'_>, header: &SampleHeader, has_rom: bool) -> Result<Header, SampleFault> {
-    let SampleSource::Pcm(span) = header.source else {
-        return Err(SampleFault::Compressed);
-    };
+    // A compressed sample in a ROM has no kind.
     let kind = header.kind.ok_or(SampleFault::UndefinedType)?;
-    let kept = if kind.rom {
-        if !has_rom {
-            return Err(SampleFault::NoRom);
+    let kept = match header.source {
+        SampleSource::Compressed(span) => stream(sf2, span)?,
+        SampleSource::Pcm(span) if kind.rom => {
+            if !has_rom {
+                return Err(SampleFault::NoRom);
+            }
+            Kept::Rom(RomSpan::new(span)?)
         }
-        Kept::Rom(RomSpan::new(span)?)
-    } else {
-        pcm(sf2, span)?
+        SampleSource::Pcm(span) => pcm(sf2, span)?,
     };
     // Both are whole numbers: the header states a 32-bit rate and a signed byte of cents.
     let rate = SampleHz::new(header.rate.get() as u32).ok_or(SampleFault::Rate)?;
@@ -202,17 +231,9 @@ fn header(sf2: &Sf2<'_>, header: &SampleHeader, has_rom: bool) -> Result<Header,
     })
 }
 
-/// The sample data the kept headers name, each point copied once: ranges that overlap are
-/// copied as one block, so the whole is no longer than the file's sample data.
-fn blocks(sf2: &Sf2<'_>, headers: &[Option<Header>]) -> Vec<(usize, Block)> {
-    let mut ranges: Vec<_> = headers
-        .iter()
-        .flatten()
-        .filter_map(|header| match &header.kept {
-            Kept::Pcm { data, .. } => Some((data.start, data.end)),
-            Kept::Rom(_) => None,
-        })
-        .collect();
+/// `ranges` with those that overlap or touch made one: in order, and no longer together than
+/// what they are ranges of.
+fn merged(mut ranges: Vec<(usize, usize)>) -> Vec<(usize, usize)> {
     ranges.sort_unstable();
     let mut merged: Vec<(usize, usize)> = Vec::new();
     for (start, end) in ranges {
@@ -221,8 +242,27 @@ fn blocks(sf2: &Sf2<'_>, headers: &[Option<Header>]) -> Vec<(usize, Block)> {
             _ => merged.push((start, end)),
         }
     }
-    let data = sf2.sample_data();
     merged
+}
+
+/// The block that holds the range starting at `first`, the last that starts no later, and where
+/// in it the range starts.
+fn within<T>(blocks: &[(usize, T)], first: usize) -> (&T, usize) {
+    let after = blocks.partition_point(|(start, _)| *start <= first);
+    let (start, block) = &blocks[after - 1];
+    (block, first - start)
+}
+
+/// The sample points the kept headers name, each point copied once: ranges that overlap are
+/// copied as one block, so the whole is no longer than the file's sample data.
+fn blocks(sf2: &Sf2<'_>, headers: &[Option<Header>]) -> Vec<(usize, Block)> {
+    let ranges = headers.iter().flatten();
+    let ranges = ranges.filter_map(|header| match &header.kept {
+        Kept::Pcm { data, .. } => Some((data.start, data.end)),
+        Kept::Stream { .. } | Kept::Rom(_) => None,
+    });
+    let data = sf2.sample_data();
+    merged(ranges.collect())
         .into_iter()
         .map(|(start, end)| {
             let points = match data.wide_range(start..end) {
@@ -231,6 +271,21 @@ fn blocks(sf2: &Sf2<'_>, headers: &[Option<Header>]) -> Vec<(usize, Block)> {
             };
             (start, points.into())
         })
+        .collect()
+}
+
+/// The bytes of the streams the kept headers name, each byte copied once, as [`blocks`] does.
+fn stream_blocks(sf2: &Sf2<'_>, headers: &[Option<Header>]) -> Vec<(usize, Arc<[u8]>)> {
+    let ranges = headers.iter().flatten();
+    let ranges = ranges.filter_map(|header| match &header.kept {
+        Kept::Stream { bytes, .. } => Some((bytes.start, bytes.end)),
+        Kept::Pcm { .. } | Kept::Rom(_) => None,
+    });
+    let data = sf2.sample_data();
+    merged(ranges.collect())
+        .into_iter()
+        // Each range is in `smpl`, so each merged one is.
+        .map(|(start, end)| (start, data.bytes_range(start..end).into()))
         .collect()
 }
 
@@ -247,6 +302,7 @@ fn samples(sf2: &Sf2<'_>, has_rom: bool, changes: &mut Vec<Change>) -> Vec<Optio
         })
         .collect();
     let blocks = blocks(sf2, &headers);
+    let streams = stream_blocks(sf2, &headers);
     headers
         .into_iter()
         .map(|header| {
@@ -254,12 +310,18 @@ fn samples(sf2: &Sf2<'_>, has_rom: bool, changes: &mut Vec<Change>) -> Vec<Optio
             let content = match header.kept {
                 Kept::Rom(rom) => Content::Rom(rom),
                 Kept::Pcm { data, range } => {
-                    // Every range lies in one block: the last that starts no later than it.
-                    let after = blocks.partition_point(|(start, _)| *start <= data.start);
-                    let (start, block) = &blocks[after - 1];
+                    let (block, first) = within(&blocks, data.start);
                     let length = data.len() as u32;
-                    let first = data.start - start;
                     Content::Pcm(Pcm::view(block.clone(), first, length, range))
+                }
+                Kept::Stream {
+                    bytes,
+                    length,
+                    range,
+                } => {
+                    let (block, first) = within(&streams, bytes.start);
+                    let size = bytes.len();
+                    Content::Stream(Stream::view(block.clone(), first, size, length, range))
                 }
             };
             Some(Slot {
@@ -420,12 +482,15 @@ impl Bank {
     /// `name` names the bank when the file has no `INAM` that may be written (§5.3): the
     /// library makes up none.
     ///
+    /// A compressed sample of a version 3 file is kept as the [`Stream`] of
+    /// bytes it is, which a written file holds unchanged. Nothing is decoded: its length is the
+    /// one its Ogg framing states.
+    ///
     /// Nothing is repaired. A sample that a [`Bank`] does not hold (§7.10's minimum lengths and
-    /// span of rates,
-    /// points outside the data, a compressed sample, which this crate does not write) is left
-    /// out with the zones that name it, and what that empties is left out too. Two things are
-    /// changed rather than left out, and listed: a link to a sample that is gone, and the points
-    /// around a loop that a zone plays.
+    /// span of rates, points outside the data, a compressed sample that is not a mono Ogg Vorbis
+    /// stream of a known length) is left out with the zones that name it, and what that empties
+    /// is left out too. Two things are changed rather than left out, and listed: a link to a
+    /// sample that is gone, and the points around a loop that a zone plays.
     ///
     /// An instrument that has one side of a stereo pair without the other is carried over as it
     /// is: [`to_vec`](Self::to_vec) refuses it until the instrument has both or the pair is

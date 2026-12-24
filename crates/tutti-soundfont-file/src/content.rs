@@ -1,7 +1,8 @@
-//! The samples of a [`Bank`](crate::Bank): sample points and ROM addresses that meet the
-//! minimum lengths of §7.10.
+//! The samples of a [`Bank`](crate::Bank): sample points, compressed streams and ROM addresses
+//! that meet the minimum lengths of §7.10.
 
 use crate::sample::{Name, PcmSpan};
+use crate::stream::Stream;
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 use core::fmt;
@@ -38,9 +39,13 @@ pub enum SampleFault {
     /// Fewer than 8 points of the sample after the loop (§6.3, §7.10).
     #[error("fewer than 8 points follow the loop")]
     LoopEnd,
-    /// A compressed sample: this crate writes none.
-    #[error("the sample is compressed")]
-    Compressed,
+    /// A compressed sample whose bytes are not an Ogg Vorbis stream that states how many points
+    /// it decodes to.
+    #[error("the compressed sample is not an Ogg Vorbis stream of a known length")]
+    Stream,
+    /// A compressed sample of other than one channel.
+    #[error("the compressed sample is not mono")]
+    Channels,
     /// A sample type the specification does not define.
     #[error("the sample's type is undefined")]
     UndefinedType,
@@ -405,6 +410,8 @@ pub struct SampleHz(u32);
 pub enum Content {
     /// In the file.
     Pcm(Pcm),
+    /// In the file, compressed. A bank with such a sample is written as a version 3 file.
+    Stream(Stream),
     /// In the ROM.
     Rom(RomSpan),
 }
@@ -435,6 +442,10 @@ impl Sample {
                 pcm.range.start.into(),
                 pcm.range.end.into(),
             ),
+            Content::Stream(stream) => {
+                let range = stream.loop_range();
+                (stream.length().into(), range.start.into(), range.end.into())
+            }
             Content::Rom(rom) => {
                 let span = rom.0;
                 let from_start = |point: u32| i64::from(point) - i64::from(span.start);

@@ -147,17 +147,6 @@ fn a_sample_no_bank_holds_is_left_out_with_what_it_empties() {
 }
 
 #[test]
-fn a_compressed_sample_is_left_out() {
-    let (bank, changes) = convert(&File::compressed());
-    assert!(changes.contains(&Change::Sample {
-        sample: 0,
-        fault: SampleFault::Compressed
-    }));
-    assert_eq!(bank.samples().count(), 0);
-    assert_eq!(bank.presets().count(), 0);
-}
-
-#[test]
 fn a_rom_sample_of_an_unnamed_rom_is_left_out() {
     let mut file = two(Sample {
         kind: 0x8001,

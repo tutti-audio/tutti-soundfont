@@ -35,11 +35,13 @@
 //! # Making a bank
 //!
 //! A [`Bank`] owns its samples and records, and every change to it is checked, so it states
-//! nothing a file may not. [`Bank::to_vec`] writes it as a version 2.04 file, the same bank
+//! nothing a file may not. [`Bank::to_vec`] writes it as a file, the same bank
 //! giving the same bytes; what only the whole bank shows is an [`EncodeError`]. [`Bank::from_sf2`] makes one of a bank that was read, repairing
-//! nothing: what a bank cannot hold is left out and listed by [`Change`]. A compressed sample
-//! is left out in the same way, since this crate writes none: writing one needs an Ogg Vorbis
-//! writer.
+//! nothing: what a bank cannot hold is left out and listed by [`Change`].
+//!
+//! A compressed sample is a [`Stream`], the Ogg Vorbis bytes of it. One that was read is kept
+//! as it is and written byte for byte, never encoded again. A bank with such a sample is written
+//! as a version 3.4 file, and one with none as version 2.04.
 //!
 //! Where the specification words a rule of a file being written as a requirement, a [`Bank`]
 //! holds to it: the minimum lengths of §7.10, the eight points around a loop of §6.3, the ROM
@@ -99,6 +101,7 @@ mod records;
 mod riff;
 mod sample;
 mod sample_data;
+mod stream;
 mod text;
 mod write;
 mod zone;
@@ -126,6 +129,7 @@ pub use sample::{
     CompressedSpan, Name, PcmSpan, SampleChannel, SampleHeader, SampleKind, SampleSource,
 };
 pub use sample_data::SampleData;
+pub use stream::Stream;
 pub use text::{InfoText, Text, TextError};
 pub use write::EncodeError;
 pub use zone::{

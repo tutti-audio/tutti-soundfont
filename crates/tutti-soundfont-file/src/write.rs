@@ -1,16 +1,32 @@
-//! A [`Bank`] as the bytes of a file (§3 to §7), version 2.04.
+//! A [`Bank`] as the bytes of a file (§3 to §7): version 2.04, or version 3.4 when a sample is
+//! compressed.
+//!
+//! Version 3 is the unofficial SF3 format, written as FluidSynth's description of it and the
+//! reading of this crate's parser have it. `smpl` holds the points of the PCM samples first,
+//! then the compressed streams one after another with no zero points between them. A compressed
+//! header has the flag `0x10` in its type, its start and end count bytes of `smpl`, the end one
+//! past the last, and its loop counts points of the decoded sample. `smpl` is given an even size
+//! with a zero byte after the last stream. `sm24`, when a PCM sample is wide, keeps the size
+//! rule of version 2 (§6.2) over the whole of `smpl`, as the parser and FluidSynth ask, and is
+//! zero beside the streams.
 
 use crate::content::{Content, Pcm, Runs};
 use crate::generator::{KeyRange, SampleGenerators, SampleMode, ValueGenerators, VelocityRange};
 use crate::modulator::Modulator;
 use crate::owned::{Bank, PresetIndex, Slot, linked_to};
 use crate::sample::{PcmSpan, SampleChannel};
+use crate::stream::Stream;
 use crate::zone::{InstrumentIndex, SampleIndex};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
 /// The version a written file states: 2.04, the one that has `sm24` (§5.1, §6.2).
 const VERSION: [u8; 4] = [2, 0, 4, 0];
+/// The version of a file with a compressed sample. The description of the format asks for major
+/// version 3; minor 4 has `sm24` count, as in 2.04.
+const COMPRESSED_VERSION: [u8; 4] = [3, 0, 4, 0];
+/// The bit of `sfSampleType` that marks a compressed sample in a version 3 file.
+const COMPRESSED: u16 = 0x10;
 /// The zero points after each sample (§6.1).
 const ZEROS: usize = 46;
 /// The most records an index of 16 bits counts, the terminal one aside.
@@ -145,10 +161,10 @@ fn size(bytes: u64) -> Result<[u8; 4], EncodeError> {
 }
 
 /// The INFO list, in the order of the document (§3.1).
-fn info(bank: &Bank) -> Result<Vec<u8>, EncodeError> {
+fn info(bank: &Bank, version: [u8; 4]) -> Result<Vec<u8>, EncodeError> {
     let info = bank.info();
     let mut out = b"INFO".to_vec();
-    chunk(&mut out, b"ifil", &VERSION)?;
+    chunk(&mut out, b"ifil", &version)?;
     let string = |out: &mut Vec<u8>, id: &[u8; 4], text: &str| {
         // One terminator or two, to an even size (§5.2 to §5.11).
         let mut data = text.as_bytes().to_vec();
@@ -318,11 +334,23 @@ fn numbers<T>(places: &[Option<T>]) -> Vec<usize> {
         .collect()
 }
 
-/// The `shdr` records, and the number of points `smpl` holds.
-fn sample_headers(slots: &[Option<Slot>]) -> (Vec<u8>, u64) {
+/// The `shdr` records, the number of points of the PCM samples in `smpl`, and the number of
+/// bytes of the streams after them.
+fn sample_headers(slots: &[Option<Slot>]) -> (Vec<u8>, u64, u64) {
     let number = numbers(slots);
     let mut out = Vec::new();
+    let points: u64 = slots
+        .iter()
+        .flatten()
+        .filter_map(|slot| match &slot.sample.content {
+            Content::Pcm(pcm) => Some(u64::from(pcm.length()) + ZEROS as u64),
+            Content::Stream(_) | Content::Rom(_) => None,
+        })
+        .sum();
     let mut next = 0_u64;
+    // The streams follow the last PCM point. A position past 32 bits makes `smpl` too large,
+    // which is refused.
+    let mut next_byte = 2 * points;
     let mut record = |name: [u8; 20], span: PcmSpan, rate: u32, pitch: [u8; 2], link: [u16; 2]| {
         out.extend(name);
         let points = [span.start, span.end, span.loop_start, span.loop_end];
@@ -333,7 +361,7 @@ fn sample_headers(slots: &[Option<Slot>]) -> (Vec<u8>, u64) {
     };
     for slot in slots.iter().flatten() {
         let sample = &slot.sample;
-        let (span, rom) = match &sample.content {
+        let (span, flags) = match &sample.content {
             Content::Pcm(pcm) => {
                 // A position past 32 bits makes `smpl` too large, which is refused.
                 let at = |point: u64| (next + point) as u32;
@@ -347,6 +375,19 @@ fn sample_headers(slots: &[Option<Slot>]) -> (Vec<u8>, u64) {
                 };
                 next += length + ZEROS as u64;
                 (span, 0)
+            }
+            Content::Stream(stream) => {
+                let range = stream.loop_range();
+                let first = next_byte;
+                next_byte += stream.bytes().len() as u64;
+                // The end is one past the last byte, and the loop counts decoded points.
+                let span = PcmSpan {
+                    start: first as u32,
+                    end: next_byte as u32,
+                    loop_start: range.start,
+                    loop_end: range.end,
+                };
+                (span, COMPRESSED)
             }
             Content::Rom(rom) => (rom.span(), 0x8000),
         };
@@ -366,7 +407,7 @@ fn sample_headers(slots: &[Option<Slot>]) -> (Vec<u8>, u64) {
             span,
             sample.rate.get(),
             [key, sample.correction.to_le_bytes()[0]],
-            [link, kind | rom],
+            [link, kind | flags],
         );
     }
     let none = PcmSpan {
@@ -376,15 +417,25 @@ fn sample_headers(slots: &[Option<Slot>]) -> (Vec<u8>, u64) {
         loop_end: 0,
     };
     record(terminal(b"EOS"), none, 0, [0; 2], [0; 2]);
-    (out, next)
+    (out, points, next_byte - 2 * points)
 }
 
-/// A file laid out: everything but the sample points, which are copied out as they are written.
+/// The `pdta` list's body, and what its sample headers say `smpl` holds.
+struct Hydra {
+    pdta: Vec<u8>,
+    points: u64,
+    stream_bytes: u64,
+}
+
+/// A file laid out: everything but the sample points and streams, which are copied out as they
+/// are written.
 pub(crate) struct Plan<'a> {
     info: Vec<u8>,
     pdta: Vec<u8>,
     samples: Vec<&'a Pcm>,
+    streams: Vec<&'a Stream>,
     points: u64,
+    stream_bytes: u64,
     wide: bool,
 }
 
@@ -417,17 +468,24 @@ impl<E, F: FnMut(&[u8]) -> Result<(), E>> Buffer<F> {
 }
 
 impl Plan<'_> {
-    /// The size of `smpl`, and of `sm24` when there is one, the byte that rounds it up to even
-    /// included (§6.2).
+    /// The size of `smpl`, the zero byte that makes it even after an odd number of stream bytes
+    /// included, and of `sm24` when there is one, the byte that rounds it up to even included
+    /// (§6.2).
     fn data_sizes(&self) -> (u64, Option<u64>) {
-        let low = self.wide.then(|| self.points.next_multiple_of(2));
-        (2 * self.points, low)
+        let high = (2 * self.points + self.stream_bytes).next_multiple_of(2);
+        let low = self.wide.then(|| (high / 2).next_multiple_of(2));
+        (high, low)
+    }
+
+    /// Whether there is any sample data, and so an `smpl`.
+    fn has_data(&self) -> bool {
+        !self.samples.is_empty() || !self.streams.is_empty()
     }
 
     /// The size of the `sdta` list's body.
     fn sdta_size(&self) -> u64 {
         let (high, low) = self.data_sizes();
-        let high = if self.samples.is_empty() { 0 } else { 8 + high };
+        let high = if self.has_data() { 8 + high } else { 0 };
         4 + high + low.map_or(0, |low| 8 + low)
     }
 
@@ -454,7 +512,7 @@ impl Plan<'_> {
         out.put(&size(self.sdta_size()))?;
         out.put(b"sdta")?;
         let (high, low) = self.data_sizes();
-        if !self.samples.is_empty() {
+        if self.has_data() {
             out.put(b"smpl")?;
             out.put(&size(high))?;
             for pcm in &self.samples {
@@ -472,6 +530,12 @@ impl Plan<'_> {
                     }
                 }
                 out.put(&[0; 2 * ZEROS])?;
+            }
+            for stream in &self.streams {
+                out.put(stream.bytes())?;
+            }
+            if !self.stream_bytes.is_multiple_of(2) {
+                out.put(&[0])?;
             }
         }
         if let Some(low) = low {
@@ -492,7 +556,8 @@ impl Plan<'_> {
                 }
                 out.put(&[0; ZEROS])?;
             }
-            if low != self.points {
+            // Beside the streams, and the byte that rounds the size up.
+            for _ in self.points..low {
                 out.put(&[0])?;
             }
         }
@@ -583,8 +648,8 @@ impl Bank {
         Ok(())
     }
 
-    /// The `pdta` list's body and the number of points of `smpl`.
-    fn hydra(&self) -> Result<(Vec<u8>, u64), EncodeError> {
+    /// The `pdta` list, and what `smpl` holds.
+    fn hydra(&self) -> Result<Hydra, EncodeError> {
         let mut presets = Level::default();
         let mut phdr = Vec::new();
         let number = numbers(&self.instruments);
@@ -652,7 +717,7 @@ impl Bank {
         header(terminal(b"EOI"), instruments.zones);
         instruments.close()?;
 
-        let (shdr, points) = sample_headers(&self.samples);
+        let (shdr, points, stream_bytes) = sample_headers(&self.samples);
         let mut pdta = b"pdta".to_vec();
         let chunks: [(&[u8; 4], &[u8]); 9] = [
             (b"phdr", &phdr),
@@ -668,7 +733,11 @@ impl Bank {
         for (id, data) in chunks {
             chunk(&mut pdta, id, data)?;
         }
-        Ok((pdta, points))
+        Ok(Hydra {
+            pdta,
+            points,
+            stream_bytes,
+        })
     }
 
     /// Lays the file out, refusing what cannot be written.
@@ -682,22 +751,35 @@ impl Bank {
         self.check_pairs()?;
         self.check_pairs_once()?;
         self.check_unique()?;
-        let (pdta, points) = self.hydra()?;
-        let samples: Vec<_> = self
-            .samples()
-            .filter_map(|(_, sample)| match &sample.content {
-                Content::Pcm(pcm) => Some(pcm),
-                Content::Rom(_) => None,
-            })
-            .collect();
+        let Hydra {
+            pdta,
+            points,
+            stream_bytes,
+        } = self.hydra()?;
+        let mut samples = Vec::new();
+        let mut streams = Vec::new();
+        for (_, sample) in self.samples() {
+            match &sample.content {
+                Content::Pcm(pcm) => samples.push(pcm),
+                Content::Stream(stream) => streams.push(stream),
+                Content::Rom(_) => {}
+            }
+        }
+        let version = if streams.is_empty() {
+            VERSION
+        } else {
+            COMPRESSED_VERSION
+        };
         let wide = samples
             .iter()
             .any(|pcm| matches!(pcm.runs(), Runs::Wide(_)));
         let plan = Plan {
-            info: info(self)?,
+            info: info(self, version)?,
             pdta,
             samples,
+            streams,
             points,
+            stream_bytes,
             wide,
         };
         // Every other size is a part of the file's, and every position is in `smpl`.
@@ -705,7 +787,8 @@ impl Bank {
         Ok(plan)
     }
 
-    /// The bytes of the bank as a version 2.04 file. The same bank gives the same bytes.
+    /// The bytes of the bank as a file: version 2.04, or version 3.4 when a sample is a
+    /// [`Stream`]. The same bank gives the same bytes.
     ///
     /// # Errors
     ///

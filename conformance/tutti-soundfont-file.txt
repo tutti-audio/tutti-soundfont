@@ -125,16 +125,21 @@ sf2/11#1 | reader |  | §11 | informative | silicon banks in ROM and their heade
 #   polyphone  https://github.com/davy7125/polyphone/blob/master/sources/synth_core/sf2reader.cpp
 sf3/version#1 | reader | required | wiki File identification, converter | covered | a bank of major version 3 is read, whatever its minor version |
 sf3/version#2 | reader | required | fluidsynth | covered | a major version below 2 or above 3 is refused |
+sf3/version#3 | writer | required | wiki File identification | covered | a file with a compressed sample states major version 3 | minor 4, so that sm24 counts; a file with no compressed sample states 2.04
 sf3/type#1 | reader | required | wiki sfSampleType, converter | covered | bit 0x10 of the sample type marks a compressed sample |
 sf3/type#2 | reader | required | wiki sfSampleType, polyphone | covered | the flag aside, the type and the link of a compressed sample are read as in version 2 |
 sf3/type#3 | reader | required | fluidsynth, polyphone | covered | the flag means nothing in a version 2 file | the loader drops such a sample and Polyphone reads its type as undefined: it is listed and has no kind
 sf3/type#4 | reader | permitted | wiki sfSampleType | informative | a sample of an unknown, unsupported or broken encoding, or with several channels, makes what uses it unusable | wiki: found by decoding, which this crate does not do
+sf3/type#5 | writer | required | wiki sfSampleType | covered | a compressed sample that is written is mono, and of a stream that states its length | one that is not, when read, is left out
 sf3/shdr#1 | reader | required | wiki sample data index fields, converter, fluidsynth, polyphone | covered | the start and end of a compressed sample count bytes from the start of smpl, the end one past the last | the wiki says the end names the last byte; the converter and both readers take one past, which is followed
 sf3/shdr#2 | reader | required | wiki sample data index fields, converter | covered | the loop points of a compressed sample count samples from the start of the decoded sample |
 sf3/shdr#3 | reader | required | wiki sample data index fields, fluidsynth | covered | an unflagged sample keeps the version 2 reading of all four points | Polyphone reads them as byte offsets with loops from the start; the wiki and the loader are followed
 sf3/shdr#4 | reader | required | wiki, fluidsynth | covered | a byte range outside smpl or empty is listed and gives no stream |
+sf3/shdr#5 | writer | required | wiki sfSampleType, sample data index fields | covered | a compressed header has the flag, its start and end count bytes of smpl, the end one past the last, and its loop counts decoded samples | the end as in sf3/shdr#1
 sf3/loop#1 | reader | permitted | wiki sample data index fields | covered | a loop point past the decoded length is listed when the Ogg Vorbis framing states that length | reading: a loop lies within its sample; the length is the last page's granule position
 sf3/smpl#1 | reader | required | wiki Individually compressed samples, converter | covered | smpl may have an odd size, and it and the chunks around it may go without pad bytes |
-sf3/smpl#2 | writer | required | wiki Individually compressed samples | missing | PCM samples come before the streams, which need no zero points after them | needs an Ogg Vorbis writer in tutti-audio-formats
+sf3/smpl#2 | writer | required | wiki Individually compressed samples | covered | PCM samples come before the streams, which need no zero points after them |
 sf3/sm24#1 | reader | required | wiki 24-bit PCM samples, fluidsynth | covered | sm24 extends the PCM points from minor version 4, as in version 2 | the wiki is unsure of the size rule and suggests a shorter chunk; the loader's rule, the version 2 size, is followed
+sf3/sm24#2 | writer | permitted | wiki 24-bit PCM samples | covered | compressed samples make no use of sm24: beside the streams its bytes are zero | the size is that of sf3/sm24#1, which the loader asks, not the shorter one the wiki suggests
 sf3/link#1 | reader | recommended | wiki Sample Links | informative | the converter writes no sample links and other writers do | wiki: links are kept as written and read by the version 2 rules
+sf3/link#2 | writer | recommended | wiki Sample Links | covered | the links of compressed samples are written |

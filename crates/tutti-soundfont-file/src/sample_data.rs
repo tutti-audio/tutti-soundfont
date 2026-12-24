@@ -52,6 +52,11 @@ impl<'a> SampleData<'a> {
             .filter(|stream| !stream.is_empty())
     }
 
+    /// The bytes of `smpl` in `range`, which lies in it.
+    pub(crate) fn bytes_range(&self, range: Range<usize>) -> &'a [u8] {
+        self.bytes.get(range).unwrap_or_default()
+    }
+
     /// The 16-bit points of `range`, which lies in the data.
     pub(crate) fn short_range(&self, range: Range<usize>) -> Vec<i16> {
         let points = self.high.get(range).unwrap_or_default();

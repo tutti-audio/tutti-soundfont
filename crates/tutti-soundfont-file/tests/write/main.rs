@@ -1,6 +1,7 @@
 //! Banks that are made: what a [`Bank`] takes and refuses, and what a read bank becomes.
 
 mod builder;
+mod compressed;
 mod convert;
 mod layout;
 mod round_trip;

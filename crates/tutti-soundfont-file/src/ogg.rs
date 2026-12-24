@@ -1,5 +1,5 @@
-//! The Ogg framing of a compressed sample, read only for the decoded length of a Vorbis
-//! stream. Nothing is decoded.
+//! The Ogg framing of a compressed sample, read only for the decoded length and the channel
+//! count of a Vorbis stream. Nothing is decoded.
 
 /// The fixed part of a page header, up to and with the number of segments.
 const HEADER: usize = 27;
@@ -19,6 +19,14 @@ fn page(data: &[u8]) -> Option<(u8, i64, &[u8], &[u8])> {
     let length = table.iter().map(|&segment| usize::from(segment)).sum();
     let (body, rest) = rest.split_at_checked(length)?;
     Some((*flags, position, body, rest))
+}
+
+/// The number of channels the identification header at the start of `stream` states, after the
+/// signature and the 32 bits of the Vorbis version (Vorbis I §4.2.2). `None` for another codec
+/// or a header cut short.
+pub(crate) fn vorbis_channels(stream: &[u8]) -> Option<u8> {
+    let (_, _, first, _) = page(stream)?;
+    first.strip_prefix(VORBIS)?.get(4).copied()
 }
 
 /// The number of samples the Ogg Vorbis stream at the start of `stream` decodes to: the
