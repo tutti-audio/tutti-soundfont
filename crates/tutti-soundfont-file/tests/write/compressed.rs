@@ -99,7 +99,7 @@ fn pcm_precedes_streams() {
     let file = mixed();
     let (bank, changes) = convert(&file);
     assert_eq!(changes, []);
-    assert_eq!(bank.to_vec().expect("written"), file.bytes());
+    assert_eq!(bank.to_vec().expect("written").0, file.bytes());
 }
 
 /// The same bytes, checked field by field on what is read back.
@@ -108,7 +108,7 @@ fn pcm_precedes_streams() {
 #[test]
 fn a_compressed_header_states_bytes_and_decoded_points() {
     let (bank, _) = convert(&mixed());
-    let bytes = bank.to_vec().expect("written");
+    let bytes = bank.to_vec().expect("written").0;
     let sf2 = parse(&bytes).expect("a written file is read");
     assert_eq!(sf2.ignored(), []);
     assert_eq!(sf2.info().version, Version { major: 3, minor: 4 });
@@ -137,7 +137,7 @@ fn streams_are_written_byte_for_byte() {
     ];
     let (bank, changes) = convert(&file(smpl, samples));
     assert_eq!(changes, []);
-    let bytes = bank.to_vec().expect("written");
+    let bytes = bank.to_vec().expect("written").0;
     let sf2 = parse(&bytes).expect("a written file is read");
     assert_eq!(sf2.ignored(), []);
     assert_eq!(stored(&sf2, 0), first);
@@ -173,7 +173,7 @@ fn a_bank_without_a_stream_is_written_as_version_2() {
     expected.info[0].1 = version(2, 4);
     expected.instruments[0].zones = vec![zone([testing::keys(1, 1), sample(0)])];
     expected.samples = vec![named(testing::Sample::default(), "points")];
-    assert_eq!(bank.to_vec().expect("written"), expected.bytes());
+    assert_eq!(bank.to_vec().expect("written").0, expected.bytes());
 }
 
 /// `sm24` is half of the whole of `smpl`, rounded up to even, and zero beside the streams.
@@ -191,7 +191,7 @@ fn sm24_covers_the_streams_with_zeros() {
     pcm.content = Content::Pcm(Pcm::new(points.clone()).expect("a sample"));
     bank.set_sample(at, pcm).expect("in place");
 
-    let bytes = bank.to_vec().expect("written");
+    let bytes = bank.to_vec().expect("written").0;
     let sf2 = parse(&bytes).expect("a written file is read");
     assert_eq!(sf2.ignored(), []);
     let data = sf2.sample_data();
@@ -220,7 +220,7 @@ fn the_links_of_compressed_samples_are_written() {
     let samples = vec![side(4, 1, "left"), side(2, 0, "right")];
     let (bank, changes) = convert(&file(tone.clone(), samples));
     assert_eq!(changes, []);
-    let bytes = bank.to_vec().expect("written");
+    let bytes = bank.to_vec().expect("written").0;
     let sf2 = parse(&bytes).expect("a written file is read");
     assert_eq!(sf2.ignored(), []);
     let channels: Vec<_> = sf2
@@ -244,14 +244,10 @@ fn a_compressed_sample_a_bank_cannot_hold_is_left_out() {
         tone
     };
     let sized = |smpl: &[u8]| testing::Sample::compressed(0, smpl.len());
-    let mut long_loop = sized(&stream(200));
-    long_loop.points[3] = 193;
-    let mut short_loop = sized(&stream(200));
-    short_loop.points[3] = 39;
     let mut outside = sized(&stream(200));
     outside.points[1] += 1;
     let cases = [
-        // Two channels, no channel count, another codec, no last page, too few points.
+        // Two channels, no channel count, another codec, no last page, bytes outside.
         (changed(|t| t[CHANNELS] = 2), None, SampleFault::Channels),
         (
             [page(2, 0, b"\x01vorbis"), page(4, 200, &[0])].concat(),
@@ -268,9 +264,6 @@ fn a_compressed_sample_a_bank_cannot_hold_is_left_out() {
             None,
             SampleFault::Stream,
         ),
-        (stream(47), None, SampleFault::Short),
-        (stream(200), Some(long_loop), SampleFault::LoopEnd),
-        (stream(200), Some(short_loop), SampleFault::LoopLength),
         (stream(200), Some(outside), SampleFault::Bounds),
     ];
     for (smpl, header, fault) in cases {
@@ -279,6 +272,34 @@ fn a_compressed_sample_a_bank_cannot_hold_is_left_out() {
         let expected = Change::Sample { sample: 0, fault };
         assert!(changes.contains(&expected), "{fault:?}: {changes:?}");
         assert_eq!(bank.samples().count(), 0, "{fault:?}");
+    }
+}
+
+#[test]
+fn a_compressed_sample_under_a_minimum_is_kept() {
+    let sized = |smpl: &[u8], loop_end| {
+        let mut header = testing::Sample::compressed(0, smpl.len());
+        header.points[3] = loop_end;
+        header
+    };
+    let cases = [
+        (stream(47), 39, SampleFault::Short),
+        (stream(200), 193, SampleFault::LoopEnd),
+        (stream(200), 39, SampleFault::LoopLength),
+    ];
+    for (smpl, loop_end, fault) in cases {
+        let header = sized(&smpl, loop_end);
+        let (bank, changes) = convert(&file(smpl.clone(), vec![header]));
+        assert!(
+            changes.contains(&Change::BelowMinimum { sample: 0, fault }),
+            "{fault:?}: {changes:?}"
+        );
+        let (_, sample) = bank.samples().next().expect("kept");
+        let Content::Stream(kept) = &sample.content else {
+            panic!("a stream");
+        };
+        assert_eq!(kept.bytes(), smpl);
+        assert_eq!(sample.fault(), Some(fault));
     }
 }
 
@@ -324,7 +345,7 @@ fn a_change_that_is_not_to_the_audio_keeps_the_bytes() {
     sample.name = name("renamed");
     sample.correction = -3;
     bank.set_sample(at, sample).expect("in place");
-    let bytes = bank.to_vec().expect("written");
+    let bytes = bank.to_vec().expect("written").0;
     let sf2 = parse(&bytes).expect("a written file is read");
     assert_eq!(stored(&sf2, 0), stream(200));
 }

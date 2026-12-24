@@ -83,7 +83,7 @@ fn compressed_samples_read_back_and_decode_to_their_length() {
         .expect("an instrument");
     bank.push_preset(preset(instrument)).expect("a preset");
 
-    let bytes = bank.to_vec().expect("written");
+    let bytes = bank.to_vec().expect("written").0;
     let sf2 = parse(&bytes).expect("a written file is read");
     assert_eq!(sf2.ignored(), []);
     assert_eq!(sf2.info().version, Version { major: 3, minor: 4 });
@@ -110,7 +110,7 @@ fn compressed_samples_read_back_and_decode_to_their_length() {
     let (read, changes) = Bank::from_sf2(&sf2, text("fallback"));
     assert_eq!(changes, []);
     assert_eq!(read, bank);
-    assert_eq!(read.to_vec().expect("written again"), bytes);
+    assert_eq!(read.to_vec().expect("written again").0, bytes);
 }
 
 /// A 16-bit point and the 24-bit point of the same value are one value to the encoder.
@@ -141,7 +141,7 @@ fn the_points_forced_around_a_loop_are_what_is_encoded() {
 fn seam(stream: &Stream) -> f64 {
     let decoded = decode(stream.bytes());
     let range = stream.loop_range();
-    let at = |point: u32| f64::from(decoded[point as usize]);
+    let at = |point: i64| f64::from(decoded[usize::try_from(point).expect("in the sample")]);
     (at(range.start) - at(range.end - 1)).abs()
 }
 

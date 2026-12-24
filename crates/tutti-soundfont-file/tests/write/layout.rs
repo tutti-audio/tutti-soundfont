@@ -75,7 +75,7 @@ fn info_of_every_string() -> BankInfo {
 fn info_is_written_in_document_order() {
     let mut bank = bank().0;
     bank.set_info(info_of_every_string()).expect("an INFO list");
-    let file = bank.to_vec().expect("a file");
+    let file = bank.to_vec().expect("a file").0;
     let ids: Vec<_> = list(&file, b"INFO").into_iter().map(|c| c.0).collect();
     let order = [
         b"ifil", b"isng", b"INAM", b"irom", b"iver", b"ICRD", b"IENG", b"IPRD", b"ICOP", b"ICMT",
@@ -96,7 +96,7 @@ fn info_is_written_in_document_order() {
 fn info_strings_are_terminated_to_an_even_size_and_ifil_is_2_04() {
     let mut bank = bank().0;
     bank.set_info(info_of_every_string()).expect("an INFO list");
-    let file = bank.to_vec().expect("a file");
+    let file = bank.to_vec().expect("a file").0;
     let get = |id| find(&file, b"INFO", id).expect("written");
     assert_eq!(get(b"ifil"), [2, 0, 4, 0]);
     assert_eq!(get(b"iver"), [1, 0, 36, 0]);
@@ -113,7 +113,7 @@ fn zero_points_follow_every_sample() {
     let (mut bank, _, _, _) = bank();
     bank.push_sample(named(sample(49), "second"))
         .expect("a sample");
-    let file = bank.to_vec().expect("a file");
+    let file = bank.to_vec().expect("a file").0;
     let smpl = find(&file, b"sdta", b"smpl").expect("sample data");
     let points: Vec<_> = smpl
         .as_chunks::<2>()
@@ -143,7 +143,7 @@ fn wide_points_are_split_and_sm24_is_rounded_up_to_even() {
     let pcm = Pcm::new(wide.clone()).expect("49 points");
     bank.push_sample(named(holding(Content::Pcm(pcm)), "wide"))
         .expect("a sample");
-    let file = bank.to_vec().expect("a file");
+    let file = bank.to_vec().expect("a file").0;
     let smpl = find(&file, b"sdta", b"smpl").expect("sample data");
     let low = find(&file, b"sdta", b"sm24").expect("low bytes");
     let points = 100 + 46 + 49 + 46;
@@ -179,7 +179,7 @@ fn a_bank_of_rom_samples_has_no_sample_data() {
         .push_instrument(instrument(vec![looping(at)]))
         .expect("an instrument");
     bank.push_preset(preset(at)).expect("a preset");
-    let file = bank.to_vec().expect("a file");
+    let file = bank.to_vec().expect("a file").0;
     assert_eq!(list(&file, b"sdta"), []);
     let shdr = find(&file, b"pdta", b"shdr").expect("sample headers");
     assert_eq!(shdr[20..24], 5_u32.to_le_bytes());
@@ -222,7 +222,7 @@ fn generators_are_written_in_order_and_the_global_zone_first() {
         modulators: Vec::new(),
     });
     bank.set_instrument(at, whole).expect("in place");
-    let file = bank.to_vec().expect("a file");
+    let file = bank.to_vec().expect("a file").0;
     let igen = generators(find(&file, b"pdta", b"igen").expect("generators"));
     let range = |low, high| i16::from_le_bytes([low, high]);
     assert_eq!(
@@ -254,7 +254,7 @@ fn generators_are_written_in_order_and_the_global_zone_first() {
 
 #[test]
 fn each_chunk_ends_with_its_terminal_record() {
-    let file = bank().0.to_vec().expect("a file");
+    let file = bank().0.to_vec().expect("a file").0;
     let get = |id| find(&file, b"pdta", id).expect("written");
     let named = |name: &[u8], rest: &[u8], size: usize| {
         let mut record = vec![0; size];
@@ -291,7 +291,7 @@ fn default_bank_bytes_match_the_layout_builder() {
     stated.name = name("preset");
     made.push_preset(stated).expect("a preset");
     assert_eq!(
-        made.to_vec().expect("a file"),
+        made.to_vec().expect("a file").0,
         testing::Bank::default().bytes()
     );
 }
@@ -364,7 +364,7 @@ fn removed_places_are_numbered_over() {
     bank.remove_preset(preset_at).expect("a preset");
     bank.remove_instrument(at).expect("unused");
     bank.remove_sample(first).expect("unused");
-    let file = bank.to_vec().expect("a file");
+    let file = bank.to_vec().expect("a file").0;
     let closing = |id| {
         let all = generators(find(&file, b"pdta", id).expect("generators"));
         all[0]

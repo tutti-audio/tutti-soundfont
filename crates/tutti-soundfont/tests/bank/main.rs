@@ -341,6 +341,17 @@ fn address_offsets_move_the_points_of_the_sample() {
     );
 }
 
+/// Spec: sf2/7.10#24
+#[test]
+fn a_sample_under_the_minimum_lengths_plays_and_loops() {
+    let header = Sample {
+        points: [0, 30, 4, 12],
+        ..Sample::default()
+    };
+    let layer = layer(&load(&sampled(header, 200, vec![amount(MODES, 1)])));
+    assert_eq!(played(&layer), (0, 30, Some((4, 12)), "continuous"));
+}
+
 /// Spec: sf2/10.5#10
 #[test]
 fn an_offset_past_the_sample_stops_at_its_edge() {

@@ -3,7 +3,7 @@
 use crate::bank::Sf2;
 use crate::bank_info::BankInfo;
 use crate::content::{
-    Block, Content, Pcm, Points, RomSpan, Sample, SampleFault, SampleHz, check_length, check_loop,
+    Block, Content, Pcm, Points, RomSpan, Sample, SampleFault, SampleHz, check_loop,
 };
 use crate::error::ChunkId;
 use crate::generator::SampleGenerators;
@@ -20,9 +20,10 @@ use alloc::vec::Vec;
 use core::ops::Range;
 use tutti_midi1::channel_voice::NoteNumber;
 
-/// One thing [`Bank::from_sf2`] could not carry over as it was. A position is one in the
-/// parsed bank's lists, and the same one in the [`Bank`], which keeps the place of what it
-/// leaves out empty.
+/// One thing [`Bank::from_sf2`] could not carry over as it was, or that is kept but breaks a
+/// rule a written file holds to, or one [`Bank::to_vec`] writes otherwise than the bank has it.
+/// A position is one in the parsed bank's lists, and the same one in the [`Bank`], which keeps
+/// the place of what it leaves out empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Change {
@@ -37,6 +38,30 @@ pub enum Change {
     Info {
         /// The sub-chunk.
         chunk: ChunkId,
+    },
+    /// A sample is kept as read, though it or the loop its header states breaks a minimum of
+    /// §7.10.
+    BelowMinimum {
+        /// Its position.
+        sample: usize,
+        /// Which.
+        fault: SampleFault,
+    },
+    /// A zone of an instrument is kept as read, though the loop its address offsets give its
+    /// sample breaks a minimum of §7.10.
+    ZoneBelowMinimum {
+        /// The instrument's position.
+        instrument: usize,
+        /// The zone among those that are not global.
+        zone: usize,
+        /// Which.
+        fault: SampleFault,
+    },
+    /// Written, not read: the header of a sample no zone loops states a loop 8 points in from
+    /// each end of the sample, for its own broke a minimum of §7.10. The audio is as it was.
+    LoopRewritten {
+        /// The sample's position.
+        sample: usize,
     },
     /// A sample is left out, and every zone that names it.
     Sample {
@@ -63,7 +88,7 @@ pub enum Change {
         instrument: usize,
         /// The zone among those that are not global.
         zone: usize,
-        /// Why: its sample is left out, or the loop it plays is under the minimum lengths.
+        /// Why: its sample is left out.
         fault: BankError,
     },
     /// An instrument is left out, and every preset zone that names it: none of its zones is
@@ -148,7 +173,7 @@ enum Kept {
         /// The points of the file's sample data.
         data: Range<usize>,
         /// The loop, counted from the first of them.
-        range: Range<u32>,
+        range: Range<i64>,
     },
     Stream {
         /// The bytes of the file's `smpl`.
@@ -156,7 +181,7 @@ enum Kept {
         /// The number of points they decode to.
         length: u32,
         /// The loop, in those points.
-        range: Range<u32>,
+        range: Range<i64>,
     },
     Rom(RomSpan),
 }
@@ -175,14 +200,13 @@ struct Header {
 fn pcm(sf2: &Sf2<'_>, span: PcmSpan) -> Result<Kept, SampleFault> {
     let at = |point: u32| usize::try_from(point).map_err(|_| SampleFault::Bounds);
     let (start, end) = (at(span.start)?, at(span.end)?);
-    if start > end || end > sf2.sample_data().frames().get() {
+    let frames = sf2.sample_data().frames().get();
+    let outside = at(span.loop_start)? > frames || at(span.loop_end)? > frames;
+    if start > end || end > frames || outside {
         return Err(SampleFault::Bounds);
     }
-    let relative = |point: u32, fault| point.checked_sub(span.start).ok_or(fault);
-    let range = relative(span.loop_start, SampleFault::LoopStart)?
-        ..relative(span.loop_end, SampleFault::LoopLength)?;
-    check_length(end - start)?;
-    check_loop((end - start) as i64, range.start.into(), range.end.into())?;
+    let relative = |point: u32| i64::from(point) - i64::from(span.start);
+    let range = relative(span.loop_start)..relative(span.loop_end);
     Ok(Kept::Pcm {
         data: start..end,
         range,
@@ -196,9 +220,8 @@ fn stream(sf2: &Sf2<'_>, span: CompressedSpan) -> Result<Kept, SampleFault> {
         return Err(SampleFault::Channels);
     }
     let frames = ogg::vorbis_frames(bytes).ok_or(SampleFault::Stream)?;
-    let length = check_length(usize::try_from(frames).map_err(|_| SampleFault::Long)?)?;
-    let range = span.decoded_loop_start..span.decoded_loop_end;
-    check_loop(length.into(), range.start.into(), range.end.into())?;
+    let length = u32::try_from(frames).map_err(|_| SampleFault::Long)?;
+    let range = span.decoded_loop_start.into()..span.decoded_loop_end.into();
     Ok(Kept::Stream {
         bytes: span.byte_range(),
         length,
@@ -215,7 +238,7 @@ fn header(sf2: &Sf2<'_>, header: &SampleHeader, has_rom: bool) -> Result<Header,
             if !has_rom {
                 return Err(SampleFault::NoRom);
             }
-            Kept::Rom(RomSpan::new(span)?)
+            Kept::Rom(RomSpan::read(span)?)
         }
         SampleSource::Pcm(span) => pcm(sf2, span)?,
     };
@@ -311,6 +334,7 @@ fn samples(sf2: &Sf2<'_>, has_rom: bool, changes: &mut Vec<Change>) -> Vec<Optio
                 Kept::Rom(rom) => Content::Rom(rom),
                 Kept::Pcm { data, range } => {
                     let (block, first) = within(&blocks, data.start);
+                    // The points are within a 32-bit span.
                     let length = data.len() as u32;
                     Content::Pcm(Pcm::view(block.clone(), first, length, range))
                 }
@@ -363,7 +387,20 @@ fn relink(samples: &mut [Option<Slot>], changes: &mut Vec<Change>) {
     }
 }
 
-/// Matches the loop of each sample that a zone loops where its header says.
+/// Lists each sample that breaks a minimum.
+fn minimums(bank: &Bank, changes: &mut Vec<Change>) {
+    for (at, sample) in bank.samples() {
+        if let Some(fault) = sample.fault() {
+            changes.push(Change::BelowMinimum {
+                sample: at.get(),
+                fault,
+            });
+        }
+    }
+}
+
+/// Matches the loop of each sample that a zone loops where its header says, when that loop meets
+/// the minimum lengths.
 fn match_loops(sf2: &Sf2<'_>, bank: &mut Bank, changes: &mut Vec<Change>) {
     for instrument in sf2.instruments() {
         let global = instrument.global.as_ref().map(|g| &g.sample_generators);
@@ -374,8 +411,10 @@ fn match_loops(sf2: &Sf2<'_>, bank: &mut Bank, changes: &mut Vec<Change>) {
             };
             let (_, start, end) = slot.sample.length_and_loop();
             let played = played_loop(global, &zone.sample_generators, (start, end));
+            let legal = slot.sample.fault().is_none();
             if let Content::Pcm(pcm) = &mut slot.sample.content
                 && let Some((_, false)) = played
+                && legal
                 && !pcm.is_matched()
             {
                 pcm.force();
@@ -430,14 +469,7 @@ fn instruments(sf2: &Sf2<'_>, bank: &mut Bank, changes: &mut Vec<Change>) {
                 Err(fault) => changes.push(Change::Zone {
                     instrument: at,
                     zone: number,
-                    fault: match fault {
-                        BankError::Loop { fault, .. } => BankError::Loop {
-                            instrument: Some(instrument_index(at)),
-                            zone: number,
-                            fault,
-                        },
-                        other => other,
-                    },
+                    fault,
                 }),
             }
         }
@@ -452,6 +484,26 @@ fn instruments(sf2: &Sf2<'_>, bank: &mut Bank, changes: &mut Vec<Change>) {
                 None
             }
         });
+    }
+}
+
+/// Lists each zone whose offsets give a sample that meets the minimum lengths a loop that does
+/// not.
+fn zone_minimums(bank: &Bank, changes: &mut Vec<Change>) {
+    for played in bank.played() {
+        let Some(sample) = bank.sample(played.entry.sample) else {
+            continue;
+        };
+        let (length, ..) = sample.length_and_loop();
+        if sample.fault().is_none()
+            && let Err(fault) = check_loop(length, played.range.0, played.range.1)
+        {
+            changes.push(Change::ZoneBelowMinimum {
+                instrument: played.instrument.get(),
+                zone: played.zone,
+                fault,
+            });
+        }
     }
 }
 
@@ -486,10 +538,13 @@ impl Bank {
     /// bytes it is, which a written file holds unchanged. Nothing is decoded: its length is the
     /// one its Ogg framing states.
     ///
-    /// Nothing is repaired. A sample that a [`Bank`] does not hold (§7.10's minimum lengths and
-    /// span of rates, points outside the data, a compressed sample that is not a mono Ogg Vorbis
-    /// stream of a known length) is left out with the zones that name it, and what that empties
-    /// is left out too. Two things are changed rather than left out, and listed: a link to a
+    /// Nothing is repaired. A sample that breaks a minimum length of §7.10, or a loop around it,
+    /// is kept as read, with its zones, and listed as [`Change::BelowMinimum`] or
+    /// [`Change::ZoneBelowMinimum`]: §7.10 lets a reader leave one unplayed only where it cannot
+    /// be played without artifacts, and software plays any length. A sample that a [`Bank`] does
+    /// not hold (a rate outside 400 to 50,000 Hz, points outside the data, a compressed sample
+    /// that is not a mono Ogg Vorbis stream of a known length) is left out with the zones that
+    /// name it, and what that empties is left out too. Two things are changed rather than left out, and listed: a link to a
     /// sample that is gone, and the points around a loop that a zone plays.
     ///
     /// An instrument that has one side of a stereo pair without the other is carried over as it
@@ -506,8 +561,10 @@ impl Bank {
         bank.info = info;
         bank.samples = samples(sf2, has_rom, &mut changes);
         relink(&mut bank.samples, &mut changes);
+        minimums(&bank, &mut changes);
         match_loops(sf2, &mut bank, &mut changes);
         instruments(sf2, &mut bank, &mut changes);
+        zone_minimums(&bank, &mut changes);
         presets(sf2, &mut bank, &mut changes);
         (bank, changes)
     }

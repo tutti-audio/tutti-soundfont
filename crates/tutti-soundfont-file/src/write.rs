@@ -10,7 +10,8 @@
 //! rule of version 2 (§6.2) over the whole of `smpl`, as the parser and FluidSynth ask, and is
 //! zero beside the streams.
 
-use crate::content::{Content, Pcm, Runs};
+use crate::content::{Content, Pcm, Runs, SampleFault, check_loop};
+use crate::convert::Change;
 use crate::generator::{KeyRange, SampleGenerators, SampleMode, ValueGenerators, VelocityRange};
 use crate::modulator::Modulator;
 use crate::owned::{Bank, PresetIndex, Slot, linked_to};
@@ -27,6 +28,8 @@ const VERSION: [u8; 4] = [2, 0, 4, 0];
 const COMPRESSED_VERSION: [u8; 4] = [3, 0, 4, 0];
 /// The bit of `sfSampleType` that marks a compressed sample in a version 3 file.
 const COMPRESSED: u16 = 0x10;
+/// How far in from each end of its sample a rewritten loop starts and ends (§7.10).
+const MARGIN: u32 = 8;
 /// The zero points after each sample (§6.1).
 const ZEROS: usize = 46;
 /// The most records an index of 16 bits counts, the terminal one aside.
@@ -41,6 +44,29 @@ const OPERATORS: usize = 61;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum EncodeError {
+    /// A sample has fewer than 48 points (§7.10).
+    #[error("sample {} has fewer than 48 points", sample.get())]
+    ShortSample {
+        /// The sample.
+        sample: SampleIndex,
+    },
+    /// A zone loops its sample, and the loop it plays, or the one the sample's header states,
+    /// breaks a minimum of §7.10.
+    #[error(
+        "zone {zone} of instrument {} loops sample {}: {fault}",
+        instrument.get(),
+        sample.get()
+    )]
+    PlayedLoop {
+        /// The instrument.
+        instrument: InstrumentIndex,
+        /// The zone among those that are not global.
+        zone: usize,
+        /// The sample.
+        sample: SampleIndex,
+        /// What is wrong with the loop.
+        fault: SampleFault,
+    },
     /// A file has at least one preset (§7.2).
     #[error("the bank has no preset")]
     NoPreset,
@@ -335,8 +361,9 @@ fn numbers<T>(places: &[Option<T>]) -> Vec<usize> {
 }
 
 /// The `shdr` records, the number of points of the PCM samples in `smpl`, and the number of
-/// bytes of the streams after them.
-fn sample_headers(slots: &[Option<Slot>]) -> (Vec<u8>, u64, u64) {
+/// bytes of the streams after them. A sample at a place in `rewritten`, which is in order, has
+/// its loop stated 8 points in from each end.
+fn sample_headers(slots: &[Option<Slot>], rewritten: &[usize]) -> (Vec<u8>, u64, u64) {
     let number = numbers(slots);
     let mut out = Vec::new();
     let points: u64 = slots
@@ -359,37 +386,55 @@ fn sample_headers(slots: &[Option<Slot>]) -> (Vec<u8>, u64, u64) {
         out.extend(pitch);
         out.extend(link.into_iter().flat_map(u16::to_le_bytes));
     };
-    for slot in slots.iter().flatten() {
+    let placed = slots.iter().enumerate();
+    for (place, slot) in placed.filter_map(|(place, slot)| Some((place, slot.as_ref()?))) {
         let sample = &slot.sample;
+        let rewrite = rewritten.binary_search(&place).is_ok();
+        // The loop as written, counted from the sample's first point. One that is rewritten
+        // or meets the minimum lengths lies within the sample.
+        let written = |range: core::ops::Range<i64>, length: u32| {
+            if rewrite {
+                (MARGIN, length - MARGIN)
+            } else {
+                (range.start as u32, range.end as u32)
+            }
+        };
         let (span, flags) = match &sample.content {
             Content::Pcm(pcm) => {
                 // A position past 32 bits makes `smpl` too large, which is refused.
                 let at = |point: u64| (next + point) as u32;
-                let range = pcm.loop_range();
+                let range = written(pcm.loop_range(), pcm.length());
                 let length = u64::from(pcm.length());
                 let span = PcmSpan {
                     start: at(0),
                     end: at(length),
-                    loop_start: at(range.start.into()),
-                    loop_end: at(range.end.into()),
+                    loop_start: at(range.0.into()),
+                    loop_end: at(range.1.into()),
                 };
                 next += length + ZEROS as u64;
                 (span, 0)
             }
             Content::Stream(stream) => {
-                let range = stream.loop_range();
+                let range = written(stream.loop_range(), stream.length());
                 let first = next_byte;
                 next_byte += stream.bytes().len() as u64;
                 // The end is one past the last byte, and the loop counts decoded points.
                 let span = PcmSpan {
                     start: first as u32,
                     end: next_byte as u32,
-                    loop_start: range.start,
-                    loop_end: range.end,
+                    loop_start: range.0,
+                    loop_end: range.1,
                 };
                 (span, COMPRESSED)
             }
-            Content::Rom(rom) => (rom.span(), 0x8000),
+            Content::Rom(rom) => {
+                let mut span = rom.span();
+                if rewrite {
+                    span.loop_start = span.start + MARGIN;
+                    span.loop_end = span.end - MARGIN;
+                }
+                (span, 0x8000)
+            }
         };
         let kind: u16 = match slot.channel {
             SampleChannel::Mono => 1,
@@ -437,6 +482,8 @@ pub(crate) struct Plan<'a> {
     points: u64,
     stream_bytes: u64,
     wide: bool,
+    /// The places of the samples whose loops are rewritten, in order.
+    rewritten: Vec<usize>,
 }
 
 /// Gathers small writes into larger ones.
@@ -493,6 +540,14 @@ impl Plan<'_> {
     fn file_size(&self) -> u64 {
         let lists = self.info.len() as u64 + self.sdta_size() + self.pdta.len() as u64;
         8 + 4 + 3 * 8 + lists
+    }
+
+    /// What the file states otherwise than the bank has it.
+    pub(crate) fn changes(&self) -> Vec<Change> {
+        let rewritten = self.rewritten.iter();
+        rewritten
+            .map(|&sample| Change::LoopRewritten { sample })
+            .collect()
     }
 
     /// Writes the file to `sink`. The sizes have been checked: each fits 32 bits.
@@ -648,8 +703,44 @@ impl Bank {
         Ok(())
     }
 
+    /// Refuses a sample under 48 points and a loop under the minimum lengths that a zone plays
+    /// (§7.10), and answers the places, in order, of the samples whose header loops, which no
+    /// zone plays, are to be rewritten.
+    fn check_minimums(&self) -> Result<Vec<usize>, EncodeError> {
+        for (at, sample) in self.samples() {
+            if sample.fault() == Some(SampleFault::Short) {
+                return Err(EncodeError::ShortSample { sample: at });
+            }
+        }
+        let mut looped = Vec::new();
+        for played in self.played() {
+            let index = played.entry.sample;
+            let Some(sample) = self.sample(index) else {
+                continue;
+            };
+            let (length, ..) = sample.length_and_loop();
+            let (start, end) = played.range;
+            let fault = check_loop(length, start, end).err().or(sample.fault());
+            if let Some(fault) = fault {
+                return Err(EncodeError::PlayedLoop {
+                    instrument: played.instrument,
+                    zone: played.zone,
+                    sample: index,
+                    fault,
+                });
+            }
+            looped.push(index);
+        }
+        looped.sort_unstable();
+        Ok(self
+            .samples()
+            .filter(|(at, sample)| sample.fault().is_some() && looped.binary_search(at).is_err())
+            .map(|(at, _)| at.get())
+            .collect())
+    }
+
     /// The `pdta` list, and what `smpl` holds.
-    fn hydra(&self) -> Result<Hydra, EncodeError> {
+    fn hydra(&self, rewritten: &[usize]) -> Result<Hydra, EncodeError> {
         let mut presets = Level::default();
         let mut phdr = Vec::new();
         let number = numbers(&self.instruments);
@@ -717,7 +808,7 @@ impl Bank {
         header(terminal(b"EOI"), instruments.zones);
         instruments.close()?;
 
-        let (shdr, points, stream_bytes) = sample_headers(&self.samples);
+        let (shdr, points, stream_bytes) = sample_headers(&self.samples, rewritten);
         let mut pdta = b"pdta".to_vec();
         let chunks: [(&[u8; 4], &[u8]); 9] = [
             (b"phdr", &phdr),
@@ -751,11 +842,12 @@ impl Bank {
         self.check_pairs()?;
         self.check_pairs_once()?;
         self.check_unique()?;
+        let rewritten = self.check_minimums()?;
         let Hydra {
             pdta,
             points,
             stream_bytes,
-        } = self.hydra()?;
+        } = self.hydra(&rewritten)?;
         let mut samples = Vec::new();
         let mut streams = Vec::new();
         for (_, sample) in self.samples() {
@@ -781,6 +873,7 @@ impl Bank {
             points,
             stream_bytes,
             wide,
+            rewritten,
         };
         // Every other size is a part of the file's, and every position is in `smpl`.
         size(plan.file_size())?;
@@ -790,12 +883,18 @@ impl Bank {
     /// The bytes of the bank as a file: version 2.04, or version 3.4 when a sample is a
     /// [`Stream`]. The same bank gives the same bytes.
     ///
+    /// Every header of the file meets the minimum lengths of §7.10. A sample no zone loops whose
+    /// header loop breaks them is written with a loop 8 points in from each end, its audio
+    /// unchanged, and listed as [`Change::LoopRewritten`]. A zone loops a sample when its
+    /// `sampleModes` says so, and plays the header's loop moved by its loop offsets.
+    ///
     /// # Errors
     ///
-    /// An [`EncodeError`] for a bank that has no preset or instrument, splits a stereo pair
+    /// An [`EncodeError`] for a bank with a sample under 48 points, or a zone that loops a sample
+    /// whose header loop or whose offset loop breaks the minimum lengths; or one that has no preset or instrument, splits a stereo pair
     /// between instruments or can sound one twice at once, has two of a kind with one name or
     /// two presets with one bank and number, or is too large for the file's counts and sizes.
-    pub fn to_vec(&self) -> Result<Vec<u8>, EncodeError> {
+    pub fn to_vec(&self) -> Result<(Vec<u8>, Vec<Change>), EncodeError> {
         let plan = self.plan()?;
         let length = usize::try_from(plan.file_size()).map_err(|_| EncodeError::TooLarge)?;
         let mut out = Vec::with_capacity(length);
@@ -803,6 +902,6 @@ impl Bank {
             out.extend_from_slice(bytes);
             Ok::<_, core::convert::Infallible>(())
         });
-        Ok(out)
+        Ok((out, plan.changes()))
     }
 }

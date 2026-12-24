@@ -1,5 +1,5 @@
-//! The samples of a [`Bank`](crate::Bank): sample points, compressed streams and ROM addresses
-//! that meet the minimum lengths of §7.10.
+//! The samples of a [`Bank`](crate::Bank): sample points, compressed streams and ROM addresses,
+//! and the minimum lengths of §7.10, which a written file's samples meet.
 
 use crate::sample::{Name, PcmSpan};
 use crate::stream::Stream;
@@ -20,7 +20,8 @@ const LEAST_MARGIN: i64 = 8;
 /// The points on each side of the two ends of a loop that are to be identical (§6.3, §7.10).
 const MATCHED: usize = 4;
 
-/// Why a sample, or a loop of one, is not one a bank holds.
+/// What is wrong with a sample, or with a loop of one. A sample that was read may break a
+/// minimum of §7.10 ([`Sample::fault`]); the other faults are of samples that are not kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 #[non_exhaustive]
 pub enum SampleFault {
@@ -122,15 +123,15 @@ impl From<Vec<I24>> for Points {
 }
 
 /// The offsets from each end of a loop of the points that are to be identical: four on each
-/// side, and the two equivalent points themselves.
-fn around(range: &Range<u32>) -> Range<usize> {
+/// side, and the two equivalent points themselves. The loop meets the minimum lengths.
+fn around(range: &Range<i64>) -> Range<usize> {
     let start = range.start as usize;
     start - MATCHED..start + MATCHED + 1
 }
 
 /// A sample's points as they are read: its own, in three runs, the middle one standing in for
 /// the points around the loop's end when those are forced to copy the ones around its start.
-fn runs<'a, T>(own: &'a [T], range: &Range<u32>, forced: bool) -> [&'a [T]; 3] {
+fn runs<'a, T>(own: &'a [T], range: &Range<i64>, forced: bool) -> [&'a [T]; 3] {
     if !forced {
         return [own, &[], &[]];
     }
@@ -140,7 +141,15 @@ fn runs<'a, T>(own: &'a [T], range: &Range<u32>, forced: bool) -> [&'a [T]; 3] {
     [&own[..to], &own[from], &own[after..]]
 }
 
-fn matched<T: PartialEq>(points: &[T], range: &Range<u32>) -> bool {
+fn matched<T: PartialEq>(points: &[T], range: &Range<i64>) -> bool {
+    // A loop this near an edge has no four points on each side to compare.
+    let reach = MATCHED as i64;
+    if range.start < reach || range.end < reach || range.end > points.len() as i64 - reach - 1 {
+        return false;
+    }
+    if range.start > points.len() as i64 - reach - 1 {
+        return false;
+    }
     let from = around(range);
     let to = range.end as usize - MATCHED;
     let length = from.len();
@@ -187,12 +196,18 @@ pub(crate) enum Runs<'a> {
     Wide([&'a [I24]; 3]),
 }
 
-/// The points of a sample that the file holds, and its loop: at least 48 points, a loop of at
-/// least 32, and at least 8 points before the loop and after it (§6.3, §7.10).
+/// The points of a sample that the file holds, and its loop.
+///
+/// A sample made with [`new`](Self::new) and [`looped`](Self::looped) meets the minimum lengths
+/// of §7.10: at least 48 points, a loop of at least 32, and at least 8 points before the loop
+/// and after it (§6.3, §7.10). A sample that was read may break them and is kept as read:
+/// [`Sample::fault`] says which, and a written file never states it (see
+/// [`Bank::to_vec`](crate::Bank::to_vec)).
 ///
 /// The loop's two ends are counted from the first point, and the end is the point past the
 /// loop, which sounds the same as the one at its start. The zero points that follow a sample in
-/// a file are not among these: the writer adds them (§6.1).
+/// a file are not among these: the writer adds them (§6.1). A loop that was read may lie
+/// outside the sample, before its first point or past its last.
 ///
 /// ```
 /// use tutti_soundfont_file::{Pcm, SampleFault};
@@ -214,7 +229,7 @@ pub struct Pcm {
     /// The sample's first point in the block, and how many it has.
     first: usize,
     length: u32,
-    range: Range<u32>,
+    range: Range<i64>,
     /// Whether the points around the loop's end read as copies of those around its start.
     forced: bool,
 }
@@ -250,9 +265,9 @@ impl fmt::Debug for Pcm {
 
 impl Pcm {
     /// The sample of the `length` points at `first` of `block`, with the loop `range`, its points
-    /// read as they are. The caller has checked the length and the loop, and that the points are
-    /// in the block.
-    pub(crate) fn view(block: Block, first: usize, length: u32, range: Range<u32>) -> Self {
+    /// read as they are. The caller has checked that the points are in the block; the length and
+    /// the loop are those of a file read, or meet the minimum lengths.
+    pub(crate) fn view(block: Block, first: usize, length: u32, range: Range<i64>) -> Self {
         Self {
             block,
             first,
@@ -278,7 +293,7 @@ impl Pcm {
             points.into(),
             0,
             length,
-            margin..length - margin,
+            margin.into()..(length - margin).into(),
         ))
     }
 
@@ -298,11 +313,12 @@ impl Pcm {
 
     fn set_range(&mut self, range: Range<u32>) -> Result<(), SampleFault> {
         check_loop(self.length.into(), range.start.into(), range.end.into())?;
-        self.range = range;
+        self.range = range.start.into()..range.end.into();
         Ok(())
     }
 
-    /// Makes the points around the loop's end read as copies of those around its start.
+    /// Makes the points around the loop's end read as copies of those around its start. The
+    /// loop meets the minimum lengths.
     pub(crate) fn force(&mut self) {
         self.forced = true;
     }
@@ -342,9 +358,10 @@ impl Pcm {
         }
     }
 
-    /// The loop, from its first point to the point past its last.
+    /// The loop, from its first point to the point past its last, counted from the sample's
+    /// first point.
     #[must_use]
-    pub fn loop_range(&self) -> Range<u32> {
+    pub fn loop_range(&self) -> Range<i64> {
         self.range.clone()
     }
 
@@ -359,8 +376,8 @@ impl Pcm {
     }
 }
 
-/// The addresses of a sample in the ROM that `irom` names, with at least the minimum lengths of
-/// §7.10. What the ROM holds there is not known.
+/// The addresses of a sample in the ROM that `irom` names. What the ROM holds there is not
+/// known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RomSpan(PcmSpan);
 
@@ -383,6 +400,14 @@ impl RomSpan {
             from_start(span.loop_start),
             from_start(span.loop_end),
         )?;
+        Ok(Self(span))
+    }
+
+    /// The sample at `span` as a file states it, whose minimum lengths are not checked.
+    pub(crate) fn read(span: PcmSpan) -> Result<Self, SampleFault> {
+        if span.end < span.start {
+            return Err(SampleFault::Bounds);
+        }
         Ok(Self(span))
     }
 
@@ -434,17 +459,25 @@ pub struct Sample {
 }
 
 impl Sample {
+    /// The minimum of §7.10 the sample or the loop its header states breaks, if any: under 48
+    /// points, else a loop under 32 or with under 8 points of the sample before or after it.
+    /// Only a sample that was read can break one.
+    #[must_use]
+    pub fn fault(&self) -> Option<SampleFault> {
+        let (length, start, end) = self.length_and_loop();
+        if length < LEAST_POINTS {
+            return Some(SampleFault::Short);
+        }
+        check_loop(length, start, end).err()
+    }
+
     /// The length and the loop of the sample, counted from its first point.
     pub(crate) fn length_and_loop(&self) -> (i64, i64, i64) {
         match &self.content {
-            Content::Pcm(pcm) => (
-                pcm.length.into(),
-                pcm.range.start.into(),
-                pcm.range.end.into(),
-            ),
+            Content::Pcm(pcm) => (pcm.length.into(), pcm.range.start, pcm.range.end),
             Content::Stream(stream) => {
                 let range = stream.loop_range();
-                (stream.length().into(), range.start.into(), range.end.into())
+                (stream.length().into(), range.start, range.end)
             }
             Content::Rom(rom) => {
                 let span = rom.0;

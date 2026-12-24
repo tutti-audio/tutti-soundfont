@@ -38,16 +38,18 @@
 //! A [`Bank`] owns its samples and records, and every change to it is checked, so it states
 //! nothing a file may not. [`Bank::to_vec`] writes it as a file, the same bank
 //! giving the same bytes; what only the whole bank shows is an [`EncodeError`]. [`Bank::from_sf2`] makes one of a bank that was read, repairing
-//! nothing: what a bank cannot hold is left out and listed by [`Change`].
+//! nothing: what a bank cannot hold is left out and listed by [`Change`]. A sample that breaks
+//! a minimum length of §7.10 is kept as read and listed; see [`Sample::fault`].
 //!
 //! A compressed sample is a [`Stream`], the Ogg Vorbis bytes of it. One that was read is kept
 //! as it is and written byte for byte, never encoded again. The `sf3` feature, off by default, adds
 //! `Pcm::compress`, which encodes a sample's points at a quality the caller chooses. A bank with such a sample is written
 //! as a version 3.4 file, and one with none as version 2.04.
 //!
-//! Where the specification words a rule of a file being written as a requirement, a [`Bank`]
-//! holds to it: the minimum lengths of §7.10, the eight points around a loop of §6.3, the ROM
-//! identification of §5.4 and §5.5. Where it words one as advice, the items say what is done:
+//! Where the specification words a rule of a file being written as a requirement, a written
+//! file holds to it: the minimum lengths of §7.10 and the eight points around a loop of §6.3
+//! (refused by name, or rewritten for a loop no zone plays), and the ROM identification of §5.4
+//! and §5.5. Where it words one as advice, the items say what is done:
 //! [`Pcm::looped`] (matching points around a loop), [`InfoText::date`] and [`InfoText::tools`].
 //! A rate is a [`SampleHz`], in the span §7.10 has a file keep to. The rules about the whole
 //! bank are checked when it is written, so that a bank that was read can break one and be put

@@ -5,9 +5,9 @@ use crate::{
 };
 use tutti_buffers::I24;
 use tutti_soundfont_file::{
-    Bank, BankError, BankInfo, Content, Controller, Curve, Destination, Direction, Ignored,
-    InfoText, InstrumentGlobal, InstrumentIndex, Level, Modulator, ModulatorIndex, Name, Pcm,
-    PcmSpan, Points, Polarity, Preset, PresetGlobal, RomSpan, SampleChannel, SampleFault,
+    Bank, BankError, BankInfo, Content, Controller, Curve, Destination, Direction, EncodeError,
+    Ignored, InfoText, InstrumentGlobal, InstrumentIndex, Level, Modulator, ModulatorIndex, Name,
+    Pcm, PcmSpan, Points, Polarity, Preset, PresetGlobal, RomSpan, SampleChannel, SampleFault,
     SampleGenerators, SampleHz, SampleMode, Source, TextError, Transform, ValueGenerator,
     ValueGenerators, Version,
 };
@@ -63,35 +63,37 @@ fn a_loop_needs_eight_points_each_side() {
 /// Spec: sf2/6.3#1
 #[test]
 fn a_loop_an_offset_moves_needs_the_margins_too() {
-    let (mut bank, sample, ..) = bank();
+    let (mut bank, sample, at, _) = bank();
     let moved = |start, end| {
         let mut zone = looping(sample);
         zone.sample_generators.loop_start = start;
         zone.sample_generators.loop_end = end;
         instrument(vec![zone])
     };
+    let mut written = |instrument| {
+        bank.set_instrument(at, instrument).expect("kept");
+        bank.to_vec().map(|_| ())
+    };
     let refused = |fault| {
-        Err(BankError::Loop {
-            instrument: None,
+        Err(EncodeError::PlayedLoop {
+            instrument: at,
             zone: 0,
+            sample,
             fault,
         })
     };
     // The header's loop is 8..92 of 100 points.
     assert_eq!(
-        bank.push_instrument(moved(Some(-1), None)),
+        written(moved(Some(-1), None)),
         refused(SampleFault::LoopStart)
     );
-    assert_eq!(
-        bank.push_instrument(moved(None, Some(1))),
-        refused(SampleFault::LoopEnd)
-    );
-    assert!(bank.push_instrument(moved(Some(1), Some(-1))).is_ok());
+    assert_eq!(written(moved(None, Some(1))), refused(SampleFault::LoopEnd));
+    assert_eq!(written(moved(Some(1), Some(-1))), Ok(()));
 
     // A coarse offset counts 32,768 points, and a global zone's offset moves a local zone's loop.
     let mut far = moved(None, None);
     far.zones[0].sample_generators.loop_end_coarse = Some(1);
-    assert_eq!(bank.push_instrument(far), refused(SampleFault::LoopEnd));
+    assert_eq!(written(far), refused(SampleFault::LoopEnd));
     let mut global = moved(None, None);
     global.global = Some(InstrumentGlobal {
         keys: None,
@@ -103,12 +105,9 @@ fn a_loop_an_offset_moves_needs_the_margins_too() {
         },
         modulators: Vec::new(),
     });
-    assert_eq!(
-        bank.push_instrument(global.clone()),
-        refused(SampleFault::LoopStart)
-    );
+    assert_eq!(written(global.clone()), refused(SampleFault::LoopStart));
     global.zones[0].sample_generators.loop_start = Some(1);
-    assert!(bank.push_instrument(global).is_ok());
+    assert_eq!(written(global), Ok(()));
 }
 
 /// Spec: sf2/6.3#2

@@ -20,7 +20,7 @@ sf2/7.10#20 | synth | required | §5.4, §7.10, §10.3 | covered | a sample with
 sf2/7.10#21 | synth | required | §7.10 | covered | a left and a right sample that link to each other under one preset zone sound together as one unit |
 sf2/7.10#22 | synth | required | §7.10 | covered | the two halves of a pair play in step at the pitch the right sample's generators give |
 sf2/7.10#23 | synth | required | §7.10 | covered | the pitch correction of the sample header is applied on playback |
-sf2/7.10#24 | synth |  | §7.10 | informative | hardware may refuse a sample shorter than the minimum lengths | §7.10: "may optionally not be played"; we play it
+sf2/7.10#24 | synth | permitted | §7.10 | covered | a sample under the minimum lengths need not be played where artifact-free playback cannot be had | software can, so it is played
 sf2/8.1#20 | synth | required | §8.1.2 gen 0-4, 12, 45, 50 | covered | the address offsets move the sample's start, end and loop points, fine plus 32768 times coarse |
 sf2/8.1#21 | synth | required | §8.1.2 gen 54 | covered | sampleModes 0 and 2 do not loop, 1 loops, 3 loops while the key is down |
 sf2/8.1#22 | synth | required | §8.1.2 gen 58 | covered | overridingRootKey replaces the header's original key, and -1 leaves it |

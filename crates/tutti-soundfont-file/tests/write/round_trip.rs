@@ -17,7 +17,7 @@ use tutti_soundfont_file_testing as testing;
 /// was ignored or changed on the way. Answers the bank that was read.
 #[track_caller]
 fn fixed_point(bank: &Bank) -> Bank {
-    let first = bank.to_vec().expect("the bank is written");
+    let first = bank.to_vec().expect("the bank is written").0;
     let read = parse(&first).expect("a written file is read");
     assert_eq!(read.ignored(), []);
     let (again, changes) = Bank::from_sf2(&read, text("fallback"));
@@ -28,7 +28,7 @@ fn fixed_point(bank: &Bank) -> Bank {
         .collect();
     assert!(other.is_empty(), "{other:?}");
     assert!(
-        again.to_vec().expect("written again") == first,
+        again.to_vec().expect("written again").0 == first,
         "the second file differs from the first"
     );
     again

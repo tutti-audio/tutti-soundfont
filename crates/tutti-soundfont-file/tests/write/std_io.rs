@@ -41,7 +41,7 @@ fn a_bank_is_written_and_read_again() {
     let bank = long_bank();
     let mut file = Vec::new();
     bank.write(&mut file).expect("written");
-    assert_eq!(file, bank.to_vec().expect("the same bytes"));
+    assert_eq!(file, bank.to_vec().expect("the same bytes").0);
     let (again, changes) = Bank::read(Cursor::new(file), text("fallback")).expect("read");
     assert_eq!(changes, []);
     assert!(again == bank);
@@ -50,7 +50,7 @@ fn a_bank_is_written_and_read_again() {
 #[test]
 fn a_writers_error_is_passed_on() {
     let bank = long_bank();
-    let length = bank.to_vec().expect("a file").len();
+    let length = bank.to_vec().expect("a file").0.len();
     for (room, flushes, kind) in [
         (0, true, io::ErrorKind::StorageFull),
         (length - 1, true, io::ErrorKind::StorageFull),

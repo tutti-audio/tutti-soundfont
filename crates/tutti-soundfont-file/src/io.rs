@@ -35,17 +35,18 @@ pub enum ReadError {
 
 impl Bank {
     /// Writes the bytes of [`to_vec`](Self::to_vec) to `sink` and flushes it, without holding
-    /// them all at once. A `&mut` writer is a writer too.
+    /// them all at once, and answers its changes. A `&mut` writer is a writer too.
     ///
     /// # Errors
     ///
     /// [`WriteError::Encode`] as [`to_vec`](Self::to_vec), before the first byte, and
     /// [`WriteError::Io`] for the writer's error.
     #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
-    pub fn write<W: Write>(&self, mut sink: W) -> Result<(), WriteError> {
-        self.plan()?.emit(|bytes| sink.write_all(bytes))?;
+    pub fn write<W: Write>(&self, mut sink: W) -> Result<Vec<Change>, WriteError> {
+        let plan = self.plan()?;
+        plan.emit(|bytes| sink.write_all(bytes))?;
         sink.flush()?;
-        Ok(())
+        Ok(plan.changes())
     }
 
     /// Reads a whole file from `source` into a bank: [`parse`], then

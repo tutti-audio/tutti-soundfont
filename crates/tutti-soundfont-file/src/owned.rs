@@ -1,13 +1,13 @@
-//! [`Bank`], a bank that owns its samples and records and can always be written.
+//! [`Bank`], a bank that owns its samples and records.
 
 use crate::bank_info::BankInfo;
-use crate::content::{Content, Sample, SampleFault, check_loop};
+use crate::content::{Content, Sample};
 use crate::generator::{SampleGenerators, SampleMode, ValueGenerators};
 use crate::ignored::{Ignored, Level};
 use crate::modulator::{self, Modulator};
 use crate::sample::SampleChannel;
 use crate::text::InfoText;
-use crate::zone::{Instrument, InstrumentIndex, Preset, SampleIndex};
+use crate::zone::{Instrument, InstrumentIndex, InstrumentZone, Preset, SampleIndex};
 use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -74,17 +74,6 @@ pub enum BankError {
         /// The position.
         index: usize,
     },
-    /// A zone loops its sample, and the loop its address offsets give is under the minimum
-    /// lengths (§6.3, §7.10).
-    #[error("zone {zone} of instrument {instrument:?} plays a loop that is refused: {fault}")]
-    Loop {
-        /// The instrument, or `None` for the one being added or put in place.
-        instrument: Option<InstrumentIndex>,
-        /// The zone among those that are not global.
-        zone: usize,
-        /// What is wrong with the loop.
-        fault: SampleFault,
-    },
     /// A zone loops its sample at the header's loop, and the points around the two ends of that
     /// loop differ (§6.3): set the loop with [`Pcm::looped`](crate::Pcm::looped).
     #[error("zone {zone} of instrument {instrument:?} loops a sample whose loop is not matched")]
@@ -135,13 +124,16 @@ pub(crate) fn linked_to(channel: SampleChannel) -> Option<SampleIndex> {
 
 /// A SoundFont bank that owns everything, to make, change and write.
 ///
-/// Every method that adds or puts in place checks what it is given, so a bank is one a file may
-/// state at every moment. What only the whole bank shows is left to the writing, and refused
+/// Every method that adds or puts in place checks what it is given, and no constructor makes a
+/// sample under the minimum lengths of §7.10. A bank made from one that was read keeps the
+/// samples and loops that break them, and a written file never states one:
+/// [`to_vec`](Self::to_vec) refuses or rewrites it. What only the whole bank shows is left to the writing, and refused
 /// there by name (see [`EncodeError`](crate::EncodeError)): it needs a preset and an
 /// instrument; a stereo pair needs both its sides in each instrument that has one, and no note
 /// that sounds it twice (§7.10); presets, instruments and samples each need names of their own,
-/// and presets a bank and number of their own (§7.2, §7.6, §7.10); and the records must fit
-/// the file's 16-bit counts.
+/// and presets a bank and number of their own (§7.2, §7.6, §7.10); a sample needs 48 points,
+/// and a loop that a zone plays the minimum lengths around it; and the records must fit the
+/// file's 16-bit counts.
 ///
 /// A removed sample, instrument or preset leaves its place empty, so every other index keeps
 /// its meaning; a written file numbers what is left.
@@ -182,7 +174,7 @@ pub(crate) fn linked_to(channel: SampleChannel) -> Option<SampleIndex> {
 /// });
 /// bank.push_preset(preset)?;
 ///
-/// let file = bank.to_vec()?;
+/// let (file, _) = bank.to_vec()?;
 /// assert_eq!(tutti_soundfont_file::parse(&file)?.presets().len(), 1);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
@@ -248,7 +240,40 @@ pub(crate) fn played_loop(
     Some(((start + start_by, end + end_by), moved))
 }
 
+/// A loop an instrument zone plays.
+pub(crate) struct Played<'a> {
+    pub(crate) instrument: InstrumentIndex,
+    /// The zone among those that are not global.
+    pub(crate) zone: usize,
+    pub(crate) entry: &'a InstrumentZone,
+    /// The loop, the zone's offsets applied, counted from the sample's first point.
+    pub(crate) range: (i64, i64),
+}
+
 impl Bank {
+    /// The loop of every zone that loops, in order. Only an instrument zone states
+    /// `sampleModes` and the loop offsets: a preset zone may not (§8.1.2), and a global zone's
+    /// `sampleModes` is refused, so a zone's own mode is the one it has.
+    pub(crate) fn played(&self) -> impl Iterator<Item = Played<'_>> {
+        self.instruments().flat_map(move |(at, instrument)| {
+            let global = instrument.global.as_ref().map(|g| &g.sample_generators);
+            instrument
+                .zones
+                .iter()
+                .enumerate()
+                .filter_map(move |(zone, entry)| {
+                    let (_, start, end) = self.sample(entry.sample)?.length_and_loop();
+                    let (range, _) = played_loop(global, &entry.sample_generators, (start, end))?;
+                    Some(Played {
+                        instrument: at,
+                        zone,
+                        entry,
+                        range,
+                    })
+                })
+        })
+    }
+
     /// An empty bank named `name`.
     #[must_use]
     pub fn new(name: InfoText<255>) -> Self {
@@ -458,19 +483,12 @@ impl Bank {
             let sample = self.sample(zone.sample).ok_or(BankError::NoSuchSample {
                 index: zone.sample.get(),
             })?;
-            let (length, start, end) = sample.length_and_loop();
-            let Some(((start, end), moved)) =
-                played_loop(global, &zone.sample_generators, (start, end))
-            else {
-                continue;
-            };
-            check_loop(length, start, end).map_err(|fault| BankError::Loop {
-                instrument: of,
-                zone: at,
-                fault,
-            })?;
+            let (_, start, end) = sample.length_and_loop();
+            // A loop under the minimum lengths is refused when the bank is written, and has no
+            // points around it to match.
             if let Content::Pcm(pcm) = &sample.content
-                && !moved
+                && let Some((_, false)) = played_loop(global, &zone.sample_generators, (start, end))
+                && sample.fault().is_none()
                 && !pcm.is_matched()
             {
                 return Err(BankError::UnmatchedLoop {
@@ -509,7 +527,7 @@ impl Bank {
     /// # Errors
     ///
     /// A [`BankError`] for an instrument with no zone, a zone that names no sample of this bank,
-    /// loops it where it may not be looped, states `sampleModes` globally or has modulators a
+    /// loops one whose matched points are not, states `sampleModes` globally or has modulators a
     /// reader would ignore.
     pub fn push_instrument(
         &mut self,

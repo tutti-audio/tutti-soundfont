@@ -13,8 +13,8 @@ use core::ops::Range;
 /// audio cannot be changed: to change it, decode the bytes with an Ogg Vorbis decoder, make a
 /// [`Pcm`](crate::Pcm) of the result and compress that.
 ///
-/// Like a [`Pcm`](crate::Pcm), it has at least 48 points and 8 before and after a loop of at
-/// least 32. That the points around the two ends of the loop be identical (§6.3) cannot be
+/// Like a [`Pcm`](crate::Pcm), one made here meets the minimum lengths of §7.10 and one that was
+/// read may break them. That the points around the two ends of the loop be identical (§6.3) cannot be
 /// asked of a lossy stream.
 ///
 /// A clone copies no bytes, and samples of one bank that were read from the same bytes share
@@ -26,18 +26,18 @@ pub struct Stream {
     first: usize,
     size: usize,
     length: u32,
-    range: Range<u32>,
+    range: Range<i64>,
 }
 
 impl Stream {
     /// The stream in the `size` bytes at `first` of `block`, which decodes to `length` points.
-    /// The caller has checked the framing, the length and the loop.
+    /// The caller has checked the framing.
     pub(crate) fn view(
         block: Arc<[u8]>,
         first: usize,
         size: usize,
         length: u32,
-        range: Range<u32>,
+        range: Range<i64>,
     ) -> Self {
         Self {
             block,
@@ -67,7 +67,7 @@ impl Stream {
 
     /// The loop, from its first point to the point past its last.
     #[must_use]
-    pub fn loop_range(&self) -> Range<u32> {
+    pub fn loop_range(&self) -> Range<i64> {
         self.range.clone()
     }
 }
