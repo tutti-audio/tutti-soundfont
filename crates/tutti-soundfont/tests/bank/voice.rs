@@ -661,6 +661,8 @@ fn a_damped_note_falls_in_milliseconds() {
     render(&mut voice, &bank, 70);
     assert!(!voice.is_ended());
     voice.damp();
+    // A damped note is not brought back.
+    voice.resume(note(60), u7(127), Cents::new(0.0), None);
     let dry = render(&mut voice, &bank, 400);
     // 100 dB in 288 frames, from the frame it is damped.
     near(dry[30], 0.25 * db(-100.0 * 30.0 / 288.0), 0.01);
@@ -679,6 +681,69 @@ fn a_legato_note_keeps_its_envelope_and_takes_the_new_pitch() {
     near(level.get(), (24_000.0 - 48_000.0 / 1024.0) / 48_000.0, 1e-9);
     let dry = render(&mut voice, &bank, 12_000);
     near(period(&dry), 50.0, 1e-4);
+}
+
+#[test]
+fn a_releasing_note_resumed_rises_from_its_level_to_sustain_at_the_new_key() {
+    // Attack of 2^(-7973/1200) s, 10 ms; decay at once; sustain 20 dB down; release 1 s.
+    let generators = [
+        amount(DELAY_VOL, -32_768),
+        amount(ATTACK_VOL, -7973),
+        amount(HOLD_VOL, -32_768),
+        amount(SUSTAIN_VOL, 200),
+        amount(RELEASE_VOL, 0),
+    ];
+    let bank = tone(generators.to_vec());
+    let mut voice = started(&bank, 60, &channel());
+    render(&mut voice, &bank, 4_800);
+    let sustain = voice.level().get();
+    voice.release();
+    // A quarter of the release: 25 of its 100 dB.
+    render(&mut voice, &bank, 12_000);
+    let fallen = voice.level().get();
+    near(fallen, sustain * db(-25.0), 0.01);
+
+    let mut left = voice.clone();
+    left.retarget(note(72), u7(127), Cents::new(0.0), None);
+    render(&mut left, &bank, 4_800);
+    assert!(
+        left.level().get() < fallen,
+        "a retarget leaves it releasing"
+    );
+
+    voice.resume(note(72), u7(127), Cents::new(0.0), None);
+    near(voice.level().get(), fallen, 1e-9);
+    render(&mut voice, &bank, 24);
+    let rising = voice.level().get();
+    assert!(rising > fallen && rising < 10.0 * sustain, "{rising}");
+    render(&mut voice, &bank, 4_800);
+    near(voice.level().get(), sustain, 1e-6);
+    let dry = render(&mut voice, &bank, 12_000);
+    near(period(&dry), 50.0, 1e-4);
+
+    // Released again, it releases again.
+    voice.release();
+    render(&mut voice, &bank, 48_000);
+    assert!(voice.is_ended());
+}
+
+#[test]
+fn a_loop_until_release_resumed_before_its_end_goes_round_again() {
+    let bank = marked(3);
+    let tail = |frames: &[f64]| frames.iter().any(|&x| x < 0.0);
+    let mut voice = started(&bank, 60, &channel());
+    render(&mut voice, &bank, 1_000);
+    voice.release();
+    voice.resume(note(60), u7(127), Cents::new(0.0), None);
+    assert!(!tail(&render(&mut voice, &bank, 1_000)), "the loop goes on");
+
+    // Past the loop's end the sample plays out, and the note with it.
+    voice.release();
+    // The loop left the reader at frame 80 of 100: 15 frames on it is past the loop's end.
+    render(&mut voice, &bank, 15);
+    voice.resume(note(60), u7(127), Cents::new(0.0), None);
+    render(&mut voice, &bank, 200);
+    assert!(voice.is_ended());
 }
 
 /// A linked pair: the left sample a sine of period 100 at root key 60, the right one the same

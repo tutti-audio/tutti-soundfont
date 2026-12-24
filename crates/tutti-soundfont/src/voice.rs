@@ -7,7 +7,7 @@ use crate::pool::SamplePoints;
 use tutti_buffers::{Float, Planes, PlanesMut};
 use tutti_dsp_interpolation::{Decades, Law, Modulation, Offset};
 use tutti_dsp_oscillator::{Lfo, LfoWave};
-use tutti_dsp_sample::{Interpolation, ReadRate, SamplePoint, SampleReader};
+use tutti_dsp_sample::{Interpolation, LoopMode, ReadRate, SamplePoint, SampleReader};
 use tutti_dsp_section::{Svf, SvfCoefficients, SvfParts, SvfState, prewarp_clamped};
 use tutti_dsp_spatial::{PanLaw, pan_gains};
 use tutti_dsp_synthesis::{Envelope, EnvelopeCurve, EnvelopeDesign, EnvelopeStages};
@@ -15,7 +15,7 @@ use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_soundfont_file::ValueGenerator as G;
 use tutti_units::{
-    Amplitude, Bipolar, Cents, Db, Hz, Normalized, Pan, SampleRate, Samples, Seconds,
+    Amplitude, Bipolar, Cents, Db, Hz, Normalized, Pan, ReadPosition, SampleRate, Samples, Seconds,
 };
 
 /// The frames between two looks at the controls, counted from the start of the note.
@@ -320,6 +320,8 @@ fn amplitude(centibels: f64) -> f64 {
 /// - A sustain of the volume envelope of 100 dB or more is silence.
 /// - The LFOs' and the envelope's amounts move the cutoff from the generator's value after that
 ///   is clamped, and may take it past the generator's range.
+/// - The specification says nothing of legato or portamento onto a releasing note:
+///   [`resume`](Self::resume) reads it as an attack from the level the note has reached.
 /// - A linked pair takes the pitch, both sample and generators, of its right sample (§7.10).
 /// - Exclusive classes are the host's to apply, with [`Region::exclusive_class`] and
 ///   [`damp`](Self::damp) (§8.1.2, generator 57).
@@ -411,6 +413,37 @@ impl Voice {
             note.offset = offset;
             note.glide = glide;
             note.glided = 0;
+        }
+    }
+
+    /// [`retarget`](Self::retarget) that also brings a releasing note back, as a legato or a
+    /// portamento onto a releasing note does: both envelopes attack from the levels they are at
+    /// and go on through hold and decay to sustain, so the level does not step, and the LFOs run
+    /// on. A note that is not released is only retargeted, and a [damped](Self::damp) one goes on
+    /// ending.
+    ///
+    /// A loop until release goes round again if the release has not yet carried its sample past
+    /// the loop's end; one already past it plays out to its end.
+    pub fn resume(&mut self, key: NoteNumber, velocity: U7, offset: Cents, glide: Option<Glide>) {
+        self.retarget(key, velocity, offset, glide);
+        let Some(note) = &mut self.note else {
+            return;
+        };
+        if note.damped || !core::mem::replace(&mut note.released, false) {
+            return;
+        }
+        for part in self.parts.iter_mut().flatten().filter(|part| !part.ended) {
+            part.volume.retrigger();
+            part.modulation.retrigger();
+            let layout = part.reader.layout();
+            let at = part.reader.position();
+            if let LoopMode::UntilRelease(looped) = layout.loop_mode()
+                && at < ReadPosition::from_samples(looped.span().end)
+            {
+                // A reader with its key down again, where this one is.
+                part.reader = SampleReader::new(layout);
+                part.reader.locate(at);
+            }
         }
     }
 
