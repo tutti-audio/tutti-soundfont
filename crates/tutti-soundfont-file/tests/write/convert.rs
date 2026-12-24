@@ -337,9 +337,9 @@ fn a_loop_forced_on_shared_points_is_that_samples_alone() {
 }
 
 #[test]
-fn ranges_apart_are_kept_apart() {
+fn each_sample_views_its_own_points_of_a_shared_copy() {
     let points = (0..400_i16).flat_map(i16::to_le_bytes);
-    let samples = [0, 300].map(|start| Sample {
+    let samples = [0, 300, 50].map(|start| Sample {
         points: [start, start + 100, start + 8, start + 92],
         ..Sample::default()
     });
@@ -350,8 +350,12 @@ fn ranges_apart_are_kept_apart() {
     };
     let (bank, changes) = convert(&file);
     assert_eq!(changes, []);
-    assert_eq!(bank.stored_points(), 200);
-    assert_eq!(pcm(&bank, 1).points(), Points::Short((300..400).collect()));
+    // The first and the third overlap: 0 to 150 is one copy, 300 to 400 another.
+    assert_eq!(bank.stored_points(), 250);
+    for (at, start) in [(0, 0), (1, 300), (2, 50)] {
+        let own = (start..start + 100).collect();
+        assert_eq!(pcm(&bank, at).points(), Points::Short(own), "sample {at}");
+    }
 }
 
 /// Spec: sf2/7.10#14
