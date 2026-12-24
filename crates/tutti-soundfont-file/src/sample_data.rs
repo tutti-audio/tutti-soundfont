@@ -5,6 +5,8 @@ use crate::ignored::{Ignored, Log, LowBytesFault, Place};
 use crate::info::Version;
 use crate::riff;
 use crate::sample::CompressedSpan;
+use alloc::vec::Vec;
+use core::ops::Range;
 use tutti_buffers::I24;
 use tutti_units::Samples;
 
@@ -48,6 +50,26 @@ impl<'a> SampleData<'a> {
         self.bytes
             .get(span.byte_range())
             .filter(|stream| !stream.is_empty())
+    }
+
+    /// The 16-bit points of `range`, which lies in the data.
+    pub(crate) fn short_range(&self, range: Range<usize>) -> Vec<i16> {
+        let points = self.high.get(range).unwrap_or_default();
+        points
+            .iter()
+            .map(|&point| i16::from_le_bytes(point))
+            .collect()
+    }
+
+    /// The 24-bit points of `range`, which lies in the data, when `sm24` counts.
+    pub(crate) fn wide_range(&self, range: Range<usize>) -> Option<Vec<I24>> {
+        let low = self.low?.get(range.clone())?;
+        let pairs = self.high.get(range)?.iter().zip(low);
+        Some(
+            pairs
+                .map(|(&[mid, high], &low)| I24::from_le_bytes([low, mid, high]))
+                .collect(),
+        )
     }
 
     /// The least significant byte of each 24-bit point, from `sm24`.

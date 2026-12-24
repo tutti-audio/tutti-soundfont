@@ -256,3 +256,24 @@ fn what_was_ignored_is_in_file_order() {
         .collect();
     assert_eq!(chunks, ["info", "sm24", "pgen", "imod", "igen", "shdr"]);
 }
+
+#[test]
+fn an_unpitched_sample_reads_as_middle_c_and_says_so() {
+    for (stated, unpitched) in [(255, true), (60, false), (200, false)] {
+        let mut bank = tutti_soundfont_file_testing::Bank::default();
+        bank.samples[0].original_key = stated;
+        let header = crate::read(&bank).samples()[0];
+        assert_eq!(
+            (header.original_key.get(), header.unpitched),
+            (60, unpitched)
+        );
+    }
+}
+
+#[test]
+fn the_bytes_after_a_names_terminator_are_no_part_of_it() {
+    let mut bank = tutti_soundfont_file_testing::Bank::default();
+    bank.samples[0].name = "a\0left over";
+    let name = crate::read(&bank).samples()[0].name;
+    assert_eq!(Ok(name), tutti_soundfont_file::Name::new("a"));
+}

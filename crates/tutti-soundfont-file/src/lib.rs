@@ -1,5 +1,5 @@
 //! Reads SoundFont 2 compatible banks (*SoundFont Technical Specification* 2.04), and the
-//! compressed version 3 banks that extend them, into a validated model.
+//! compressed version 3 banks that extend them, into a validated model, and makes banks of its own.
 //!
 //! [`parse`] takes the bytes of a whole file and answers an [`Sf2`] or a [`ParseError`]. The
 //! crate does no input or output and no synthesis. It is `no_std` with `alloc`.
@@ -30,6 +30,22 @@
 //!
 //! [description FluidSynth keeps]: https://github.com/FluidSynth/fluidsynth/blob/master/doc/wiki/SoundFont3Format.md
 //! [converter that defines it in practice]: https://github.com/musescore/sftools
+//!
+//! # Making a bank
+//!
+//! A [`Bank`] owns its samples and records, and every change to it is checked, so it states
+//! nothing a file may not. [`Bank::from_sf2`] makes one of a bank that was read, repairing
+//! nothing: what a bank cannot hold is left out and listed by [`Change`]. A compressed sample
+//! is left out in the same way, since this crate writes none: writing one needs an Ogg Vorbis
+//! writer.
+//!
+//! Where the specification words a rule of a file being written as a requirement, a [`Bank`]
+//! holds to it: the minimum lengths of §7.10, the eight points around a loop of §6.3, the ROM
+//! identification of §5.4 and §5.5. Where it words one as advice, the items say what is done:
+//! [`Pcm::looped`] (matching points around a loop), [`InfoText::date`] and [`InfoText::tools`].
+//! Two names, or two presets with one bank and number, are accepted, as a bank that was read
+//! may have them (§7.2); so is a rate outside 400 to 50,000 Hz (§7.10), and an instrument that
+//! can sound a stereo pair twice at once (§7.10).
 //!
 //! # What the model holds
 //!
@@ -62,12 +78,16 @@
 extern crate alloc;
 
 mod bank;
+mod bank_info;
+mod content;
+mod convert;
 mod error;
 mod generator;
 mod ignored;
 mod info;
 mod modulator;
 mod ogg;
+mod owned;
 mod records;
 mod riff;
 mod sample;
@@ -76,6 +96,9 @@ mod text;
 mod zone;
 
 pub use bank::{Sf2, parse};
+pub use bank_info::BankInfo;
+pub use content::{Content, Pcm, Points, RomSpan, Sample, SampleFault};
+pub use convert::Change;
 pub use error::{ChunkId, ParseError};
 pub use generator::{
     ExclusiveClass, KeyRange, SampleGenerators, SampleMode, ValueGenerator, ValueGenerators,
@@ -87,11 +110,12 @@ pub use modulator::{
     Controller, Curve, Destination, Direction, Modulator, ModulatorIndex, Polarity, Source,
     SourceController, Transform,
 };
+pub use owned::{Bank, BankError, PresetIndex};
 pub use sample::{
     CompressedSpan, Name, PcmSpan, SampleChannel, SampleHeader, SampleKind, SampleSource,
 };
 pub use sample_data::SampleData;
-pub use text::Text;
+pub use text::{InfoText, Text, TextError};
 pub use zone::{
     Instrument, InstrumentGlobal, InstrumentIndex, InstrumentZone, Preset, PresetGlobal,
     PresetZone, SampleIndex,

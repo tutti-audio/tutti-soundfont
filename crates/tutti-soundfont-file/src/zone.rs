@@ -18,8 +18,8 @@ const KEY_RANGE: u16 = 43;
 const VELOCITY_RANGE: u16 = 44;
 const SAMPLE_ID: u16 = 53;
 
-/// The index of an instrument in [`Sf2::instruments`](crate::Sf2::instruments). Only
-/// [`parse`](crate::parse) makes one, so it is in that list.
+/// The index of an instrument in [`Sf2::instruments`](crate::Sf2::instruments), or in a
+/// [`Bank`](crate::Bank). Only they make one, so it names an instrument of the one it came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct InstrumentIndex(u16);
 
@@ -41,8 +41,8 @@ impl From<InstrumentIndex> for usize {
     }
 }
 
-/// The index of a header in [`Sf2::samples`](crate::Sf2::samples). Only
-/// [`parse`](crate::parse) makes one, so it is in that list.
+/// The index of a header in [`Sf2::samples`](crate::Sf2::samples), or of a sample in a
+/// [`Bank`](crate::Bank). Only they make one, so it names a sample of the one it came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SampleIndex(u16);
 
@@ -85,6 +85,23 @@ pub struct Preset {
     pub global: Option<PresetGlobal>,
     /// The other zones, in file order.
     pub zones: Vec<PresetZone>,
+}
+
+impl Preset {
+    /// A preset with no zone yet, its three reserved words zero (§7.2).
+    #[must_use]
+    pub fn new(name: Name, number: u16, bank: u16) -> Self {
+        Self {
+            name,
+            number,
+            bank,
+            library: 0,
+            genre: 0,
+            morphology: 0,
+            global: None,
+            zones: Vec::new(),
+        }
+    }
 }
 
 /// What a preset's global zone states, for each of its zones that does not state its own.
@@ -536,7 +553,7 @@ pub(crate) fn instruments(
         }
         let (global, zones) = lists.zones(header.bag, next.bag, log)?;
         out.push(Instrument {
-            name: Name::new(header.name),
+            name: Name::from_field(header.name),
             global: global.map(|z| InstrumentGlobal {
                 keys: z.keys,
                 velocities: z.velocities,
@@ -585,7 +602,7 @@ pub(crate) fn presets(
         }
         let (global, zones) = lists.zones(header.bag, next.bag, log)?;
         out.push(Preset {
-            name: Name::new(header.name),
+            name: Name::from_field(header.name),
             number: header.number,
             bank: header.bank,
             library: header.library,

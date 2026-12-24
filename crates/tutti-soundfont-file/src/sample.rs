@@ -6,7 +6,7 @@ use crate::info::Version;
 use crate::ogg;
 use crate::records::SampleRecord;
 use crate::sample_data::SampleData;
-use crate::text::Text;
+use crate::text::{Text, TextError};
 use crate::zone::SampleIndex;
 use alloc::vec::Vec;
 use core::fmt;
@@ -36,8 +36,26 @@ const COMPRESSED: u16 = 0x10;
 pub struct Name([u8; 20]);
 
 impl Name {
-    pub(crate) fn new(bytes: [u8; 20]) -> Self {
-        Self(bytes)
+    /// The name `text`.
+    ///
+    /// # Errors
+    ///
+    /// A [`TextError`] for text of more than 20 bytes, or with a zero byte or one that is not
+    /// ASCII (§7.2, §7.6, §7.10).
+    pub fn new(text: &str) -> Result<Self, TextError> {
+        let bytes = TextError::check(text, 20)?;
+        let mut field = [0; 20];
+        field[..bytes.len()].copy_from_slice(bytes);
+        Ok(Self(field))
+    }
+
+    /// The name a record's field states. The bytes after the first zero byte are no part of it
+    /// and are zeroed, so that two names that read alike are equal (§7.2 fills the unused bytes
+    /// with zeros).
+    pub(crate) fn from_field(mut field: [u8; 20]) -> Self {
+        let end = field.iter().position(|&b| b == 0).unwrap_or(field.len());
+        field[end..].fill(0);
+        Self(field)
     }
 
     /// The name's bytes before the first zero byte, or all 20.
@@ -147,6 +165,8 @@ pub struct SampleHeader {
     /// The key the sample sounds at its own pitch. 255 (unpitched) and 128 to 254 (illegal)
     /// read as 60.
     pub original_key: NoteNumber,
+    /// Whether the header states 255, an unpitched sound.
+    pub unpitched: bool,
     /// The tuning correction to apply on playback.
     pub correction: Cents,
     /// The channel and where the points are, or `None` for a type the specification does not
@@ -264,10 +284,11 @@ pub(crate) fn read(
         let usable = channel.filter(|_| !(compressed && rom));
 
         out.push(SampleHeader {
-            name: Name::new(sample.name),
+            name: Name::from_field(sample.name),
             source,
             rate: SampleRate::from_hz(rate).unwrap_or(SampleRate::DEFAULT),
             original_key: key,
+            unpitched: sample.original_key == UNPITCHED,
             correction: Cents::new(f64::from(sample.correction)),
             kind: usable.map(|channel| SampleKind { channel, rom }),
         });

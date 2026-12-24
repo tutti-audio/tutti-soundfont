@@ -17,11 +17,11 @@ sf2/5.1#2 | reader | required | §5.1 | covered | a later minor version is read:
 sf2/5.2#1 | reader | required | §5.2 | covered | an isng that is absent or unterminated is ignored and EMU8000 assumed | which other engines are known is the synthesizer's: a terminated name is reported as written
 sf2/5.2#2 | reader | recommended | §5.2 | covered | the isng string is kept as written, case included |
 sf2/5.3#1 | reader | required | §5.3 | covered | an INAM that is absent or unterminated is ignored |
-sf2/5.3#2 | writer | recommended | §5.3 | na-other-side | a rewritten file is given a valid name | §5.3: concerns writing a file back
+sf2/5.3#2 | writer | recommended | §5.3 | covered | a rewritten file is given a valid name | a bank with no usable name takes the caller's: none is made up
 sf2/5.4#1 | reader | required | §5.4 | covered | an irom that is absent or unterminated is ignored: the file references no ROM samples |
 sf2/5.5#1 | reader | required | §5.5 | covered | an iver that is missing or not four bytes is ignored |
 sf2/5.5#2 | reader | required | §5.4, §5.5 | covered | ROM data is usable only with both irom and iver |
-sf2/5.5#3 | writer | required | §5.4, §5.5 | na-other-side | no file is written that accesses ROM samples without irom and iver | §5.5: a rule for files being written
+sf2/5.5#3 | writer | required | §5.4, §5.5 | covered | no file is written that accesses ROM samples without irom and iver |
 sf2/5.6#1 | reader | required | §5.6 | covered | an ICRD that is not terminated or not ASCII is ignored |
 sf2/5.7#1 | reader | required | §5.7 | covered | an IENG that is not terminated or not ASCII is ignored |
 sf2/5.8#1 | reader | required | §5.8 | covered | an IPRD that is not terminated or not ASCII is ignored |
@@ -29,7 +29,7 @@ sf2/5.9#1 | reader | required | §5.9 | covered | an ICOP that is not terminated
 sf2/5.10#1 | reader | required | §5.10 | covered | an ICMT of up to 65,536 bytes is read, and ignored when not terminated or not ASCII |
 sf2/5.11#1 | reader | required | §5.11 | covered | an ISFT that is not terminated or not ASCII is ignored |
 sf2/5#1 | reader | permitted | §5.2 to §5.11 | covered | an INFO string has at most 256 bytes, the comment 65,536; a longer one is ignored | reading: the sections give the size a string has; a longer one is taken as unusable
-sf2/5#2 | writer | recommended | §5.6, §5.11 | na-other-side | conventions for the date and tool strings | §5.6 and §5.11: how a creating program fills the strings
+sf2/5#2 | writer | recommended | §5.6, §5.11 | covered | conventions for the date and tool strings | offered as constructors: the caller fills the strings
 sf2/6#1 | reader | required | §6 | covered | smpl is optional and has an even size |
 sf2/6.1#1 | reader | required | §6.1 | covered | smpl points are signed 16-bit little-endian |
 sf2/6.1#2 | writer | required | §6.1 | na-other-side | at least 46 zero points follow every sample | §6.1: a rule for the data a bank holds; a reader plays what is there
@@ -38,7 +38,8 @@ sf2/6.2#2 | reader | required | §6.2 | covered | sm24 without smpl is ignored |
 sf2/6.2#3 | reader | required | §6.2 | covered | sm24 in a file older than 2.04 is ignored |
 sf2/6.2#4 | reader | required | §6.2 | covered | sm24 whose size is not half of smpl, rounded up to even, is ignored | reading: the size is the chunk's own, the extra byte of an odd half included
 sf2/6.2#5 | reader | required | §6.2 | covered | when sm24 is ignored the smpl data alone is what there is |
-sf2/6.3#1 | writer | required | §6.3 | na-other-side | loop points are surrounded by valid and matching data | §6.3: rules for the sample data of a bank
+sf2/6.3#1 | writer | required | §6.3 | covered | at least 8 valid points come before a loop start and after its end | applies to a header's loop and to one a zone's offsets give
+sf2/6.3#2 | writer | recommended | §6.3, §7.10 | covered | the four points on each side of the two equivalent loop points are identical | forced when a sample's loop is set; a loop that a zone's offsets move is left as the points are
 sf2/7.2#1 | reader | required | §7.2 | covered | phdr divides into 38-byte records with at least two records, or the file is refused |
 sf2/7.2#2 | reader | required | §7.2 | covered | preset bag indices are monotonic and the terminal one matches the pbag size |
 sf2/7.2#3 | reader | required | §7.2 | covered | a preset with no zone is ignored |
@@ -46,6 +47,7 @@ sf2/7.2#4 | reader | required | §7.2 | covered | a preset whose program or bank
 sf2/7.2#5 | reader | required | §7.2 | covered | presets with the same name, or the same program and bank, are all kept in file order |
 sf2/7.2#6 | reader | recommended | §7.2 | covered | library, genre and morphology are kept as read |
 sf2/7.2#7 | reader | required | §7.2 | covered | the terminal preset header is never accessed |
+sf2/7.2#8 | writer | recommended | §7.2 | covered | a new preset's reserved words are zero |
 sf2/7.3#1 | reader | required | §7.3 | covered | pbag is a multiple of 4 bytes, and its indices are monotonic and match the pgen and pmod sizes |
 sf2/7.3#2 | reader | required | §7.3 | covered | a first zone of several that has no closing instrument generator is global |
 sf2/7.3#3 | reader | required | §7.3 | covered | a later zone without instrument is ignored |
@@ -86,7 +88,7 @@ sf2/7.10#7 | reader | required | §7.10 | covered | a ROM sample in a file with 
 sf2/7.10#8 | reader | required | §7.10 | covered | the link of a mono sample is ignored |
 sf2/7.10#9 | reader | required | §7.10 | covered | the link of a left or right sample names the header of the opposite side |
 sf2/7.10#10 | reader | permitted | §7.10 | covered | orphaned samples do not reject the file |
-sf2/7.10#11 | writer | permitted | §7.10 | na-other-side | minimum sample, loop and margin lengths | §7.10: constraints on the sample data; a player may optionally not play a sample that breaks them, and all are kept
+sf2/7.10#11 | writer | required | §7.10 | covered | a sample has at least 48 points, a loop at least 32, and 8 valid points lie each side of the loop | the reader keeps a sample that breaks them; a bank that is written never holds one
 sf2/8.1.1#1 | reader |  | §8.1.1 | informative | the five kinds of generator | §8.1.1: defines terms; the requirements are in §8.5 and §9.4
 sf2/8.1.2#1 | reader | required | §8.1.2 | covered | generators 14, 18 to 20, 42, 49, 55, 59 and 60 are unused or reserved and ignored |
 sf2/8.1.2#2 | reader | required | §8.1.2 | covered | the two low bits of sampleModes give the loop: 0 and 2 none, 1 continuous, 3 until release |

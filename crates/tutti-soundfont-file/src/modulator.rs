@@ -151,12 +151,18 @@ impl Source {
     }
 }
 
-/// The index of a modulator in its zone's list. Only [`parse`](crate::parse) makes one, so it
-/// is in that list.
+/// The index of a modulator in its zone's list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ModulatorIndex(usize);
 
 impl ModulatorIndex {
+    /// The modulator at `position` of the zone's `modulators`. A [`Bank`](crate::Bank) refuses
+    /// a zone with a link past its list.
+    #[must_use]
+    pub fn new(position: usize) -> Self {
+        Self(position)
+    }
+
     /// The position in the zone's `modulators`.
     #[must_use]
     pub fn get(self) -> usize {
@@ -205,6 +211,73 @@ pub struct Modulator {
     pub amount_source: Source,
     /// The transform.
     pub transform: Transform,
+}
+
+impl Source {
+    /// The word that states the source.
+    fn word(self) -> u16 {
+        let controller = match self.controller {
+            Controller::None => 0,
+            Controller::NoteOnVelocity => 2,
+            Controller::NoteOnKey => 3,
+            Controller::PolyPressure => 10,
+            Controller::ChannelPressure => 13,
+            Controller::PitchWheel => 14,
+            Controller::PitchWheelSensitivity => 16,
+            Controller::Link => 127,
+            Controller::ControlChange(number) => 0x80 | u16::from(number.get().get()),
+        };
+        let direction = u16::from(self.direction == Direction::Negative) << 8;
+        let polarity = u16::from(self.polarity == Polarity::Bipolar) << 9;
+        let curve = match self.curve {
+            Curve::Linear => 0,
+            Curve::Concave => 1,
+            Curve::Convex => 2,
+            Curve::Switch => 3,
+        };
+        controller | direction | polarity | curve << 10
+    }
+}
+
+/// The highest modulator a destination's 15 bits can name.
+const LAST_LINK: usize = (LINK_DESTINATION - 1) as usize;
+
+impl Modulator {
+    /// The record that states the modulator. A link past [`LAST_LINK`] is written as that one.
+    pub(crate) fn record(&self) -> ModulatorRecord {
+        ModulatorRecord {
+            source: self.source.word(),
+            destination: match self.destination {
+                Destination::Generator(generator) => generator as u16,
+                Destination::Link(to) => {
+                    let to = u16::try_from(to.get().min(LAST_LINK)).unwrap_or_default();
+                    LINK_DESTINATION | to
+                }
+            },
+            amount: self.amount,
+            amount_source: self.amount_source.word(),
+            transform: match self.transform {
+                Transform::Linear => 0,
+                Transform::Absolute => 2,
+            },
+        }
+    }
+}
+
+/// Whether the modulators of one zone would all be read back: the reader's own checks, over
+/// the records they would be written as. The error is the first thing the reader would ignore.
+pub(crate) fn check(level: Level, modulators: &[Modulator]) -> Result<(), Ignored> {
+    let past =
+        |m: &Modulator| matches!(m.destination, Destination::Link(to) if to.get() > LAST_LINK);
+    if let Some(record) = modulators.iter().position(past) {
+        return Err(Ignored::DanglingLink { level, record });
+    }
+    let records: Vec<_> = modulators.iter().map(Modulator::record).collect();
+    let mut log = Log::default();
+    zone(level, &records, 0, &mut log);
+    log.into_file_order()
+        .first()
+        .map_or(Ok(()), |&what| Err(what))
 }
 
 /// Where a record's destination points, before the zone's ignored records are taken out.

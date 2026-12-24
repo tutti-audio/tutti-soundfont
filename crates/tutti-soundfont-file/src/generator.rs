@@ -220,8 +220,15 @@ impl ValueGenerators {
         }
     }
 
-    pub(crate) fn set(&mut self, generator: ValueGenerator, amount: i16) {
+    /// States `amount` for `generator`, as it is: §10.5 substitutes the nearest useful value
+    /// only once preset and instrument amounts are summed.
+    pub fn set(&mut self, generator: ValueGenerator, amount: i16) {
         self.amounts[generator as usize] = Some(amount);
+    }
+
+    /// States nothing for `generator`.
+    pub fn clear(&mut self, generator: ValueGenerator) {
+        self.amounts[generator as usize] = None;
     }
 }
 
