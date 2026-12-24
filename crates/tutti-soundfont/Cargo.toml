@@ -1,0 +1,30 @@
+[package]
+name = "tutti-soundfont"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "What a SoundFont 2 compatible bank sounds: regions, modulators and a voice, with no graph"
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+keywords = ["soundfont", "sf2", "audio", "synthesizer", "no_std"]
+categories = ["multimedia::audio", "no-std"]
+exclude = ["tests/"]
+
+[lints]
+workspace = true
+
+[dependencies]
+thiserror = { workspace = true }
+tutti-buffers = { workspace = true }
+tutti-dsp-sample = { workspace = true }
+tutti-midi1 = { workspace = true }
+tutti-soundfont-file = { workspace = true }
+tutti-units = { workspace = true }
+
+[dev-dependencies]
+tutti-soundfont-file-testing = { workspace = true }
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]

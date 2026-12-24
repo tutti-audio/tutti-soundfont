@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/tutti-soundfont-file",
+    "crates/tutti-soundfont",
     "testing",
     "xtask",
 ]
@@ -38,7 +39,10 @@ tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "6dbc4
 # `I24`, the 24-bit sample point.
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "6b6103b60c386cda41a25a20eab3824edba67e45", version = "0.1.0", default-features = false }
 # `U7` and `NoteNumber`.
-tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6022cbcc093a49b5795f350a804b3dbadcb91cd6", version = "0.1.0", default-features = false }
+tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "5ebba0a9802339f96eaa8fa39fe1602e259b0d11", version = "0.1.0", default-features = false }
 # `no_std`: the `Error` derive of the error types, with core's `Error`.
 thiserror = { version = "2", default-features = false }
+# The sample layout and reader of a voice.
+tutti-dsp-sample = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "5ca95f574a570c1d78d6b834eef6c7b79323bb03", version = "0.1.0" }
+tutti-soundfont-file = { path = "crates/tutti-soundfont-file", version = "0.1.0" }
 tutti-soundfont-file-testing = { path = "testing" }

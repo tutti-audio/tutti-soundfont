@@ -21,6 +21,7 @@ of the table that is not at its crate's level.
 | Level | Crate | What it is |
 |---|---|---|
 | 0 | [`tutti-soundfont-file`](crates/tutti-soundfont-file) | Reads a bank from bytes into a validated model: no I/O, no synthesis. `no_std`. |
+| 1 | [`tutti-soundfont`](crates/tutti-soundfont) | What a bank sounds: its regions, modulators and voice. Graph-free. `no_std`. |
 
 ## The specification
 

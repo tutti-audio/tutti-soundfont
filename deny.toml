@@ -35,6 +35,7 @@ allow-git = [
     "https://github.com/tutti-audio/tutti-units",
     "https://github.com/tutti-audio/tutti-buffers",
     "https://github.com/tutti-audio/tutti-midi-spec",
+    "https://github.com/tutti-audio/tutti-dsp",
     # `tutti-units` takes `tutti-rt-metrics` from here.
     "https://github.com/tutti-audio/tutti-rt",
 ]

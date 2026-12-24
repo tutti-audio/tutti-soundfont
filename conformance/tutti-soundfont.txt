@@ -1,0 +1,97 @@
+# SoundFont Technical Specification 2.04: what a synthesizer does with a bank, the `tutti-soundfont` list.
+# Nothing of the specification is quoted here. The file format is in the `tutti-soundfont-file` list. The
+# pitch wheel default modulator (§8.4.10), the MIDI messages of §9.2 and the NRPN selection of
+# §9.6.1 and §9.6.2 belong to the host and the MIDI crates.
+# id | side | kind | section | status | paraphrase | note
+# The columns and statuses are in xtask/src/conformance/mod.rs; `cargo xtask check-conformance` checks them.
+
+# Presets and layering
+sf2/7.2#10 | synth | required | §7.2 | covered | of two presets with one bank and number the first is the active one |
+sf2/7.2#11 | synth | required | §7.2 | covered | a preset whose bank or number no MIDI message can name is not played |
+sf2/9.4#1 | synth | required | §9.4 | covered | a local instrument generator replaces the global one, and either replaces the default |
+sf2/9.4#2 | synth | required | §8.5, §9.4 | covered | a preset value generator adds to the instrument's amount or to the default |
+sf2/9.4#3 | synth | required | §9.4 | covered | a local preset generator replaces the global preset one |
+sf2/9.4#4 | synth | required | §9.4 | covered | preset key and velocity ranges filter the instrument's by intersection |
+sf2/9.4#5 | synth | required | §7.3, §7.7 | covered | a zone that states no range has its global zone's, else every key or velocity |
+
+# Samples
+sf2/6.2#10 | synth | required | §6.2 | covered | when sm24 counts the sample is played from 24-bit points |
+sf2/7.10#20 | synth | required | §5.4, §7.10, §10.3 | covered | a sample with no data here, in ROM or of an unknown type, makes no sound |
+sf2/7.10#21 | synth | required | §7.10 | covered | a left and a right sample that link to each other under one preset zone sound together as one unit |
+sf2/7.10#22 | synth | required | §7.10 | missing | the two halves of a pair play in step at the pitch the right sample's generators give |
+sf2/7.10#23 | synth | required | §7.10 | missing | the pitch correction of the sample header is applied on playback |
+sf2/7.10#24 | synth |  | §7.10 | informative | hardware may refuse a sample shorter than the minimum lengths | §7.10: "may optionally not be played"; we play it
+sf2/8.1#20 | synth | required | §8.1.2 gen 0-4, 12, 45, 50 | covered | the address offsets move the sample's start, end and loop points, fine plus 32768 times coarse |
+sf2/8.1#21 | synth | required | §8.1.2 gen 54 | covered | sampleModes 0 and 2 do not loop, 1 loops, 3 loops while the key is down |
+sf2/8.1#22 | synth | required | §8.1.2 gen 58 | covered | overridingRootKey replaces the header's original key, and -1 leaves it |
+sf2/10.4#10 | synth | required | §10.4 | covered | a loop that does not lie within the sample that plays is not looped |
+sf2/10.5#10 | synth | required | §10.5 | covered | an address offset past the sample takes the nearest point there is |
+
+# Note substitution and exclusive class
+sf2/8.1#23 | synth | required | §8.1.2 gen 46, 47 | missing | keynum and velocity replace the note's in every computation |
+sf2/8.1#24 | synth | required | §8.1.2 gen 57 | missing | a note of an exclusive class rapidly ends the preset's other notes of that class |
+sf2/8.1#25 | synth | required | §8.1.2 gen 21, 23, 25-27, 33-35 | missing | a delay, hold or attack of -32768 takes no time |
+
+# Modulators
+sf2/8.2#10 | synth | required | §8.2.1 | missing | the source "no controller" has the value 1 |
+sf2/8.2#11 | synth | required | §8.2.1 | missing | the sources velocity, key, poly pressure and channel pressure read the note and its channel |
+sf2/8.2#12 | synth | required | §8.2.1 | missing | the sources pitch wheel and pitch wheel sensitivity read the channel |
+sf2/8.2#13 | synth | required | §8.2.1 | missing | a Control Change source reads that controller |
+sf2/8.2#14 | synth | required | §8.2.2, §8.2.3 | missing | direction and polarity map a source from 0 to 1 or -1 to 1, rising or falling |
+sf2/8.2#15 | synth | required | §8.2.4 | missing | the linear source type is a straight line |
+sf2/8.2#16 | synth | required | §8.2.4, §9.5.2 | missing | the concave source type follows the squared-amplitude decibel curve |
+sf2/8.2#17 | synth | required | §8.2.4 | missing | the convex source type is the concave curve with its ends exchanged |
+sf2/8.2#18 | synth | required | §8.2.4 | missing | the switch source type steps at half of the controller's travel |
+sf2/9.5.3#1 | synth | required | §9.5.3 | missing | 7-bit and 14-bit controller values map on 128ths and 16384ths |
+sf2/8.3#10 | synth | required | §8.3 | missing | the linear and absolute value transforms |
+sf2/9.5#10 | synth | required | §9.5.1 | missing | a modulator's output, the transform of its amount times both sources, is added to its destination |
+sf2/9.5#11 | synth | required | §9.5.1 | missing | an instrument modulator identical to a default or global one replaces it, and any other is added |
+sf2/9.5#12 | synth | required | §9.5.1 | missing | a preset modulator adds its amount to the identical one, and any other is added |
+sf2/9.5#13 | synth | required | §9.5.1 | missing | a local preset modulator identical to a global preset one replaces it |
+sf2/9.5.4#1 | synth | required | §7.4, §9.5.4 | missing | the outputs of the modulators linked to one are summed as its source |
+sf2/10.5#11 | synth | required | §10.5 | missing | a generator sum out of range takes the nearest value of the range |
+
+# Default modulators
+sf2/8.4#1 | synth | required | §8.4.1 | missing | velocity attenuates, concave, 960 centibels |
+sf2/8.4#2 | synth | required | §8.4.2 | missing | velocity lowers the filter cutoff, linear, 2400 cents |
+sf2/8.4#3 | synth | required | §8.4.3 | missing | channel pressure deepens the vibrato by 50 cents |
+sf2/8.4#4 | synth | required | §8.4.4 | missing | controller 1 deepens the vibrato by 50 cents |
+sf2/8.4#5 | synth | required | §8.4.5 | missing | controller 7 attenuates, concave, 960 centibels | the source word printed there names controller 2; controller 7 is meant
+sf2/8.4#6 | synth | required | §8.4.6 | missing | controller 10 pans, bipolar, 1000 tenths of a percent | the destination printed there is initial attenuation; pan is meant
+sf2/8.4#7 | synth | required | §8.4.7 | missing | controller 11 attenuates, concave, 960 centibels |
+sf2/8.4#8 | synth | required | §8.4.8 | missing | controller 91 adds up to 200 tenths of a percent of reverb send |
+sf2/8.4#9 | synth | required | §8.4.9 | missing | controller 93 adds up to 200 tenths of a percent of chorus send |
+
+# NRPN
+sf2/9.6#10 | synth | required | §9.6.3 | missing | data entry of an NRPN of bank 120 adds to a generator, one unit a step from 2000H |
+sf2/9.6#11 | synth | required | §9.6.3 | missing | the reach of a range wider than 8192 units is halved until it is not |
+sf2/9.6#12 | synth | required | §9.6.2 | missing | a parameter that is not real-time is not changed |
+
+# Units
+sf2/9.3#1 | synth | required | §9.3 | missing | timecents are 1200 times the base 2 logarithm of seconds |
+sf2/9.3#2 | synth | required | §9.3 | missing | absolute cents put 440 Hz at 6900 |
+sf2/9.3#3 | synth | required | §9.3 | missing | cents and semitones are hundredths and twelfths of an octave ratio |
+sf2/9.3#4 | synth | required | §9.3 | missing | a centibel is a 200th of a decade of amplitude |
+sf2/9.3#5 | synth | required | §9.3 | missing | percentages are in tenths, and a gain stays from none to full |
+
+# The voice
+sf2/9.1.1#1 | synth | required | §9.1.1, §8.1.2 gen 51, 52, 56 | missing | pitch follows the sample rate, root key, key, scale tuning and the coarse and fine tunings |
+sf2/6.3#10 | synth | required | §6.3 | missing | a loop plays the start point after the point before the end point |
+sf2/9.1.2#1 | synth | required | §9.1.2 | missing | a loop until release goes on to the end of the sample once the key is released |
+sf2/9.1.3#1 | synth | required | §8.1.2 gen 8, §9.1.3 | missing | the filter is a second-order low-pass at the cutoff |
+sf2/9.1.3#2 | synth | required | §8.1.2 gen 9, §9.1.3 | missing | the resonance is the peak above the gain at DC, which is lowered by half of it |
+sf2/9.1.3#3 | synth | required | §8.1.2 gen 8, 9 | missing | with no resonance and a cutoff of 20 kHz or more the filter passes the signal unchanged |
+sf2/9.1.4#1 | synth | required | §8.1.2 gen 48, §9.1.4 | missing | the final gain is the volume envelope under the initial attenuation, in decibels |
+sf2/9.1.5#1 | synth | required | §8.1.2 gen 17 | missing | pan splits the dry signal linearly, all left at -500 and all right at 500 |
+sf2/9.1.5#2 | synth | required | §8.1.2 gen 15, 16, §9.1.5 | missing | the sends take that share of the output, and leave the dry signal as it is |
+sf2/9.1.6#1 | synth | required | §8.1.2 gen 21-24, §9.1.6 | missing | each LFO rests at zero through its delay, then is a triangle that rises first |
+sf2/9.1.6#2 | synth | required | §8.1.2 gen 5, 6, 10, 13 | missing | the LFOs move pitch, cutoff and volume by their depths |
+sf2/9.1.7#1 | synth | required | §8.1.2 gen 25-27, 33-35, §9.1.7 | missing | each envelope is silent for its delay, rises over its attack and stays at its peak for its hold |
+sf2/9.1.7#2 | synth | required | §8.1.2 gen 34 | missing | the volume envelope's attack is linear in amplitude |
+sf2/9.1.7#3 | synth | required | §8.1.2 gen 26, §9.1.7 | missing | the modulation envelope's attack is convex |
+sf2/9.1.7#4 | synth | required | §8.1.2 gen 36-38 | missing | the volume envelope falls at a constant rate in decibels, 100 of them in the decay or release time, to its sustain or to silence |
+sf2/9.1.7#5 | synth | required | §8.1.2 gen 28-30 | missing | the modulation envelope falls linearly, its whole range in the decay or release time |
+sf2/9.1.7#6 | synth | required | §8.1.2 gen 31, 32, 39, 40 | missing | hold and decay shorten by their key scaling in timecents a key above 60 |
+sf2/9.1.7#7 | synth | required | §8.1.2 gen 7, 11 | missing | the modulation envelope moves pitch and cutoff by its depths |
+sf2/9.5#20 | synth | required | §9.5.1, §9.6 | missing | a change of a controller or parameter reaches a note that is sounding |
+sf2/9.7#1 | synth |  | §9.7 | informative | a renderer may approximate where the model cannot be met exactly | §9.7: "a best practical reproduction is all that is expected"

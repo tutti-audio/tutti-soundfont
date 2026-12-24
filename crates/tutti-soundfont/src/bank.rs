@@ -1,0 +1,241 @@
+//! The bank.
+
+use crate::layer::Layer;
+use crate::pool::{Pool, SamplePoints};
+use crate::resolve;
+use alloc::boxed::Box;
+use alloc::vec::Vec;
+use core::ops::Range;
+use tutti_midi1::U7;
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_soundfont_file::SampleSource;
+use tutti_soundfont_file::{ExclusiveClass, KeyRange, Name, Sf2, VelocityRange};
+use tutti_units::Unit;
+
+/// A bank number a MIDI message can name, or 128, the percussion bank (§7.2).
+///
+/// ```
+/// use tutti_soundfont::PresetBank;
+///
+/// assert_eq!(PresetBank::new(128), Some(PresetBank::PERCUSSION));
+/// assert_eq!(PresetBank::new(129), None);
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Unit)]
+#[unit(range(min = 0, max = 128))]
+pub struct PresetBank(u8);
+
+impl PresetBank {
+    /// The bank percussion presets are in.
+    pub const PERCUSSION: Self = Self::new(128).unwrap();
+}
+
+/// A preset of one [`Bank`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PresetId(u32);
+
+/// A region of one [`Bank`]. It goes to a `u32` and back through [`Bank::region_id`], for a
+/// host that keeps a note's region as a number.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RegionId(u32);
+
+impl From<RegionId> for u32 {
+    fn from(id: RegionId) -> Self {
+        id.0
+    }
+}
+
+/// Why a bank cannot be made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum BankError {
+    /// A sample is compressed, as a version 3 bank may have it. No sample is decompressed.
+    #[error("sample {sample} is compressed, which is not decoded")]
+    CompressedSample {
+        /// The sample's position in the model's samples.
+        sample: usize,
+    },
+}
+
+/// What a bank says of one of its presets.
+#[derive(Debug, Clone, Copy)]
+#[non_exhaustive]
+pub struct PresetInfo<'a> {
+    /// The preset.
+    pub id: PresetId,
+    /// Its name.
+    pub name: &'a Name,
+    /// `wBank`, as the file states it.
+    pub bank: u16,
+    /// `wPreset`, as the file states it.
+    pub number: u16,
+}
+
+#[derive(Debug, Clone)]
+struct Preset {
+    name: Name,
+    bank: u16,
+    number: u16,
+    regions: Range<u32>,
+}
+
+/// One sounding unit of a preset: one instrument zone under one preset zone, or two for a
+/// linked stereo pair (§7.10).
+#[derive(Debug, Clone)]
+pub struct Region {
+    pub(crate) keys: KeyRange,
+    pub(crate) velocities: VelocityRange,
+    pub(crate) class: Option<ExclusiveClass>,
+    pub(crate) layers: Box<[Layer]>,
+}
+
+impl Region {
+    /// The keys it sounds for: the instrument zone's within the preset zone's (§9.4).
+    #[must_use]
+    pub fn keys(&self) -> KeyRange {
+        self.keys
+    }
+
+    /// The velocities it sounds for.
+    #[must_use]
+    pub fn velocities(&self) -> VelocityRange {
+        self.velocities
+    }
+
+    /// The class whose other notes a note of this region ends (§8.1.2, `exclusiveClass`). Its
+    /// scope is the preset.
+    #[must_use]
+    pub fn exclusive_class(&self) -> Option<ExclusiveClass> {
+        self.class
+    }
+
+    /// One layer, or the two of a linked pair: the left, then the right.
+    #[must_use]
+    pub fn layers(&self) -> &[Layer] {
+        &self.layers
+    }
+}
+
+/// A bank ready to sound: its sample data and the regions of each preset.
+///
+/// Everything that depends only on the file is done when it is made. It owns its data, so the
+/// file's bytes can be dropped, and it is shared as it is between threads.
+#[derive(Debug)]
+pub struct Bank {
+    pool: Pool,
+    presets: Vec<Preset>,
+    regions: Vec<Region>,
+}
+
+impl Bank {
+    /// The bank of the model `sf2`.
+    ///
+    /// A zone whose sample cannot play makes no region: a sample of an unknown type or in ROM,
+    /// or one whose offsets leave no point.
+    ///
+    /// The two halves of a linked pair (§7.10) under one preset zone make one region when each
+    /// links to the other and their zones cover the same keys and velocities; a half with no
+    /// such partner is a region of its own. A sample of the `linked` type, which the
+    /// specification does not fully define, is read as mono.
+    ///
+    /// # Errors
+    ///
+    /// [`BankError::CompressedSample`] for the first compressed sample of the file, whether or not
+    /// a zone plays it.
+    pub fn new(sf2: &Sf2<'_>) -> Result<Self, BankError> {
+        let compressed = |header: &tutti_soundfont_file::SampleHeader| {
+            matches!(header.source, SampleSource::Compressed(_))
+        };
+        if let Some(sample) = sf2.samples().iter().position(compressed) {
+            return Err(BankError::CompressedSample { sample });
+        }
+        let pool = Pool::new(sf2.sample_data());
+        let mut regions = Vec::new();
+        let presets = sf2
+            .presets()
+            .iter()
+            .map(|preset| {
+                // The parser's 16-bit zone indices bound the regions below 2^32.
+                let first = regions.len() as u32;
+                resolve::preset(sf2, &pool, preset, &mut regions);
+                Preset {
+                    name: preset.name,
+                    bank: preset.bank,
+                    number: preset.number,
+                    regions: first..regions.len() as u32,
+                }
+            })
+            .collect();
+        Ok(Self {
+            pool,
+            presets,
+            regions,
+        })
+    }
+
+    /// The presets, in file order.
+    pub fn presets(&self) -> impl ExactSizeIterator<Item = PresetInfo<'_>> {
+        self.presets
+            .iter()
+            .enumerate()
+            .map(|(id, preset)| PresetInfo {
+                id: PresetId(id as u32),
+                name: &preset.name,
+                bank: preset.bank,
+                number: preset.number,
+            })
+    }
+
+    /// The preset numbered `program` in `bank`. Of two with one number the first is the active
+    /// one (§7.2). A preset whose bank or number no MIDI message can name is never answered.
+    #[must_use]
+    pub fn preset(&self, bank: PresetBank, program: U7) -> Option<PresetId> {
+        self.presets()
+            .find(|preset| {
+                preset.bank == u16::from(bank.get()) && preset.number == u16::from(program.get())
+            })
+            .map(|preset| preset.id)
+    }
+
+    /// The regions of `preset` that sound for `key` at `velocity`, in file order.
+    ///
+    /// # Panics
+    ///
+    /// As a slice does, when `preset` is past the list: it was taken from another bank.
+    pub fn regions(
+        &self,
+        preset: PresetId,
+        key: NoteNumber,
+        velocity: U7,
+    ) -> impl Iterator<Item = RegionId> + '_ {
+        self.presets[preset.0 as usize]
+            .regions
+            .clone()
+            .filter(move |&id| {
+                let region = &self.regions[id as usize];
+                region.keys.contains(key) && region.velocities.contains(velocity)
+            })
+            .map(RegionId)
+    }
+
+    /// The region `id` names.
+    ///
+    /// # Panics
+    ///
+    /// As a slice does, when `id` is past the list: it was taken from another bank.
+    #[must_use]
+    pub fn region(&self, id: RegionId) -> &Region {
+        &self.regions[id.0 as usize]
+    }
+
+    /// The region whose id is the number `id`, if the bank has one.
+    #[must_use]
+    pub fn region_id(&self, id: u32) -> Option<RegionId> {
+        (usize::try_from(id).is_ok_and(|id| id < self.regions.len())).then_some(RegionId(id))
+    }
+
+    /// The points `layer` is read from. Its [`layout`](Layer::layout) is over exactly these.
+    #[must_use]
+    pub fn points(&self, layer: &Layer) -> SamplePoints<'_> {
+        self.pool.get(layer.view.clone())
+    }
+}
