@@ -238,6 +238,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "tinyvec"
+version = "1.13.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
+
+[[package]]
 name = "tracing"
 version = "0.1.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -370,10 +376,12 @@ version = "0.1.0"
 dependencies = [
  "thiserror",
  "tutti-buffers",
+ "tutti-dsp-interpolation",
  "tutti-dsp-sample",
  "tutti-midi1",
  "tutti-soundfont-file",
  "tutti-soundfont-file-testing",
+ "tutti-ump",
  "tutti-units",
 ]
 
@@ -391,6 +399,21 @@ dependencies = [
 [[package]]
 name = "tutti-soundfont-file-testing"
 version = "0.0.0"
+
+[[package]]
+name = "tutti-ump"
+version = "0.1.0"
+source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=5ebba0a9802339f96eaa8fa39fe1602e259b0d11#5ebba0a9802339f96eaa8fa39fe1602e259b0d11"
+dependencies = [
+ "bytemuck",
+ "libm",
+ "thiserror",
+ "tutti-midi-set",
+ "tutti-midi1",
+ "tutti-music",
+ "tutti-units",
+ "unicode-normalization",
+]
 
 [[package]]
 name = "tutti-units"
@@ -419,6 +442,15 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "unicode-normalization"
+version = "0.1.26"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "75cd3fb03d5288b3ba9a1ee103ac7e9cbb59f0b03d64f8ddfcc04dd42758a85d"
+dependencies = [
+ "tinyvec",
+]
 
 [[package]]
 name = "valuable"

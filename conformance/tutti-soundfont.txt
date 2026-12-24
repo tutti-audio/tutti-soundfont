@@ -33,39 +33,39 @@ sf2/8.1#24 | synth | required | §8.1.2 gen 57 | missing | a note of an exclusiv
 sf2/8.1#25 | synth | required | §8.1.2 gen 21, 23, 25-27, 33-35 | missing | a delay, hold or attack of -32768 takes no time |
 
 # Modulators
-sf2/8.2#10 | synth | required | §8.2.1 | missing | the source "no controller" has the value 1 |
-sf2/8.2#11 | synth | required | §8.2.1 | missing | the sources velocity, key, poly pressure and channel pressure read the note and its channel |
-sf2/8.2#12 | synth | required | §8.2.1 | missing | the sources pitch wheel and pitch wheel sensitivity read the channel |
-sf2/8.2#13 | synth | required | §8.2.1 | missing | a Control Change source reads that controller |
-sf2/8.2#14 | synth | required | §8.2.2, §8.2.3 | missing | direction and polarity map a source from 0 to 1 or -1 to 1, rising or falling |
-sf2/8.2#15 | synth | required | §8.2.4 | missing | the linear source type is a straight line |
-sf2/8.2#16 | synth | required | §8.2.4, §9.5.2 | missing | the concave source type follows the squared-amplitude decibel curve |
-sf2/8.2#17 | synth | required | §8.2.4 | missing | the convex source type is the concave curve with its ends exchanged |
-sf2/8.2#18 | synth | required | §8.2.4 | missing | the switch source type steps at half of the controller's travel |
-sf2/9.5.3#1 | synth | required | §9.5.3 | missing | 7-bit and 14-bit controller values map on 128ths and 16384ths |
-sf2/8.3#10 | synth | required | §8.3 | missing | the linear and absolute value transforms |
-sf2/9.5#10 | synth | required | §9.5.1 | missing | a modulator's output, the transform of its amount times both sources, is added to its destination |
-sf2/9.5#11 | synth | required | §9.5.1 | missing | an instrument modulator identical to a default or global one replaces it, and any other is added |
-sf2/9.5#12 | synth | required | §9.5.1 | missing | a preset modulator adds its amount to the identical one, and any other is added |
-sf2/9.5#13 | synth | required | §9.5.1 | missing | a local preset modulator identical to a global preset one replaces it |
-sf2/9.5.4#1 | synth | required | §7.4, §9.5.4 | missing | the outputs of the modulators linked to one are summed as its source |
-sf2/10.5#11 | synth | required | §10.5 | missing | a generator sum out of range takes the nearest value of the range |
+sf2/8.2#10 | synth | required | §8.2.1 | covered | the source "no controller" has the value 1 |
+sf2/8.2#11 | synth | required | §8.2.1 | covered | the sources velocity, key, poly pressure and channel pressure read the note and its channel |
+sf2/8.2#12 | synth | required | §8.2.1 | covered | the sources pitch wheel and pitch wheel sensitivity read the channel |
+sf2/8.2#13 | synth | required | §8.2.1 | covered | a Control Change source reads that controller |
+sf2/8.2#14 | synth | required | §8.2.2, §8.2.3 | covered | direction and polarity map a source from 0 to 1 or -1 to 1, rising or falling |
+sf2/8.2#15 | synth | required | §8.2.4 | covered | the linear source type is a straight line |
+sf2/8.2#16 | synth | required | §8.2.4, §9.5.2 | covered | the concave source type follows the squared-amplitude decibel curve |
+sf2/8.2#17 | synth | required | §8.2.4 | covered | the convex source type is the concave curve with its ends exchanged |
+sf2/8.2#18 | synth | required | §8.2.4 | covered | the switch source type steps at half of the controller's travel |
+sf2/9.5.3#1 | synth | required | §9.5.3 | covered | 7-bit and 14-bit controller values map on 128ths and 16384ths |
+sf2/8.3#10 | synth | required | §8.3 | covered | the linear and absolute value transforms |
+sf2/9.5#10 | synth | required | §9.5.1 | covered | a modulator's output, the transform of its amount times both sources, is added to its destination |
+sf2/9.5#11 | synth | required | §9.5.1 | covered | an instrument modulator identical to a default or global one replaces it, and any other is added |
+sf2/9.5#12 | synth | required | §9.5.1 | covered | a preset modulator adds its amount to the identical one, and any other is added |
+sf2/9.5#13 | synth | required | §9.5.1 | covered | a local preset modulator identical to a global preset one replaces it |
+sf2/9.5.4#1 | synth | required | §7.4, §9.5.4 | covered | the outputs of the modulators linked to one are summed as its source |
+sf2/10.5#11 | synth | required | §10.5 | covered | a generator sum out of range takes the nearest value of the range |
 
 # Default modulators
-sf2/8.4#1 | synth | required | §8.4.1 | missing | velocity attenuates, concave, 960 centibels |
-sf2/8.4#2 | synth | required | §8.4.2 | missing | velocity lowers the filter cutoff, linear, 2400 cents |
-sf2/8.4#3 | synth | required | §8.4.3 | missing | channel pressure deepens the vibrato by 50 cents |
-sf2/8.4#4 | synth | required | §8.4.4 | missing | controller 1 deepens the vibrato by 50 cents |
-sf2/8.4#5 | synth | required | §8.4.5 | missing | controller 7 attenuates, concave, 960 centibels | the source word printed there names controller 2; controller 7 is meant
-sf2/8.4#6 | synth | required | §8.4.6 | missing | controller 10 pans, bipolar, 1000 tenths of a percent | the destination printed there is initial attenuation; pan is meant
-sf2/8.4#7 | synth | required | §8.4.7 | missing | controller 11 attenuates, concave, 960 centibels |
-sf2/8.4#8 | synth | required | §8.4.8 | missing | controller 91 adds up to 200 tenths of a percent of reverb send |
-sf2/8.4#9 | synth | required | §8.4.9 | missing | controller 93 adds up to 200 tenths of a percent of chorus send |
+sf2/8.4#1 | synth | required | §8.4.1 | covered | velocity attenuates, concave, 960 centibels |
+sf2/8.4#2 | synth | required | §8.4.2 | covered | velocity lowers the filter cutoff, linear, 2400 cents |
+sf2/8.4#3 | synth | required | §8.4.3 | covered | channel pressure deepens the vibrato by 50 cents |
+sf2/8.4#4 | synth | required | §8.4.4 | covered | controller 1 deepens the vibrato by 50 cents |
+sf2/8.4#5 | synth | required | §8.4.5 | covered | controller 7 attenuates, concave, 960 centibels | the source word printed there names controller 2; controller 7 is meant
+sf2/8.4#6 | synth | required | §8.4.6 | covered | controller 10 pans, bipolar, 1000 tenths of a percent | the destination printed there is initial attenuation; pan is meant
+sf2/8.4#7 | synth | required | §8.4.7 | covered | controller 11 attenuates, concave, 960 centibels |
+sf2/8.4#8 | synth | required | §8.4.8 | covered | controller 91 adds up to 200 tenths of a percent of reverb send |
+sf2/8.4#9 | synth | required | §8.4.9 | covered | controller 93 adds up to 200 tenths of a percent of chorus send |
 
 # NRPN
-sf2/9.6#10 | synth | required | §9.6.3 | missing | data entry of an NRPN of bank 120 adds to a generator, one unit a step from 2000H |
-sf2/9.6#11 | synth | required | §9.6.3 | missing | the reach of a range wider than 8192 units is halved until it is not |
-sf2/9.6#12 | synth | required | §9.6.2 | missing | a parameter that is not real-time is not changed |
+sf2/9.6#10 | synth | required | §9.6.3 | covered | data entry of an NRPN of bank 120 adds to a generator, one unit a step from 2000H |
+sf2/9.6#11 | synth | required | §9.6.3 | covered | the reach of a range wider than 8192 units is halved until it is not |
+sf2/9.6#12 | synth | required | §9.6.2 | covered | a parameter that is not real-time is not changed |
 
 # Units
 sf2/9.3#1 | synth | required | §9.3 | missing | timecents are 1200 times the base 2 logarithm of seconds |

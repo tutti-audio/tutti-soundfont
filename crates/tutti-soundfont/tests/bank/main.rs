@@ -1,6 +1,8 @@
 //! A bank's regions: how presets lie over instruments, what of each sample plays and how linked
 //! samples pair. Each expected figure is read off the specification's rules.
 
+mod modulators;
+
 use tutti_dsp_sample::LoopMode;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
@@ -494,8 +496,8 @@ fn a_linked_pair_is_one_region_left_then_right() {
     assert_eq!(samples(&pair((0, 100), false)), [vec![0], vec![1]]);
     // A link that is not returned pairs nothing.
     let mut one_way = pair((0, 127), false);
-    one_way.samples[1].link = 1;
-    one_way.samples[1].kind = 1;
+    one_way.samples[1].link = 2;
+    one_way.samples.push(one_way.samples[0]);
     assert_eq!(samples(&one_way), [vec![0], vec![1]]);
 }
 

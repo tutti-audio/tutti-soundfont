@@ -17,9 +17,11 @@ workspace = true
 [dependencies]
 thiserror = { workspace = true }
 tutti-buffers = { workspace = true }
+tutti-dsp-interpolation = { workspace = true }
 tutti-dsp-sample = { workspace = true }
 tutti-midi1 = { workspace = true }
 tutti-soundfont-file = { workspace = true }
+tutti-ump = { workspace = true }
 tutti-units = { workspace = true }
 
 [dev-dependencies]

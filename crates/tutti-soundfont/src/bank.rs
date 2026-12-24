@@ -1,6 +1,7 @@
 //! The bank.
 
 use crate::layer::Layer;
+use crate::modulator;
 use crate::pool::{Pool, SamplePoints};
 use crate::resolve;
 use alloc::boxed::Box;
@@ -54,6 +55,13 @@ pub enum BankError {
         /// The sample's position in the model's samples.
         sample: usize,
     },
+    /// A chain of linked modulators (§9.5.4) is longer than a voice follows,
+    /// [`Bank::LONGEST_CHAIN`].
+    #[error(
+        "a chain of linked modulators is longer than {} of them",
+        Bank::LONGEST_CHAIN
+    )]
+    LinkChain,
 }
 
 /// What a bank says of one of its presets.
@@ -127,6 +135,10 @@ pub struct Bank {
 }
 
 impl Bank {
+    /// The most modulators a chain of links (§9.5.4) may have, its last included. The
+    /// specification sets no limit; a voice follows a chain in storage of a fixed size.
+    pub const LONGEST_CHAIN: usize = modulator::LONGEST_CHAIN;
+
     /// The bank of the model `sf2`.
     ///
     /// A zone whose sample cannot play makes no region: a sample of an unknown type or in ROM,
@@ -137,10 +149,17 @@ impl Bank {
     /// such partner is a region of its own. A sample of the `linked` type, which the
     /// specification does not fully define, is read as mono.
     ///
+    /// Modulators are merged as §9.5.1 says. Two are identical when they have the same source,
+    /// destination, amount source and transform: at the instrument level a local one replaces
+    /// the identical global or default one. A preset modulator adds its amount to the identical
+    /// instrument one only when both are also fed by the same linked modulators, since otherwise
+    /// one amount would not be the sum of the two; it is added beside it.
+    ///
     /// # Errors
     ///
     /// [`BankError::CompressedSample`] for the first compressed sample of the file, whether or not
-    /// a zone plays it.
+    /// a zone plays it. [`BankError::LinkChain`] for a chain of links longer than
+    /// [`LONGEST_CHAIN`](Self::LONGEST_CHAIN).
     pub fn new(sf2: &Sf2<'_>) -> Result<Self, BankError> {
         let compressed = |header: &tutti_soundfont_file::SampleHeader| {
             matches!(header.source, SampleSource::Compressed(_))
@@ -150,21 +169,22 @@ impl Bank {
         }
         let pool = Pool::new(sf2.sample_data());
         let mut regions = Vec::new();
+        let defaults = modulator::defaults();
         let presets = sf2
             .presets()
             .iter()
             .map(|preset| {
                 // The parser's 16-bit zone indices bound the regions below 2^32.
                 let first = regions.len() as u32;
-                resolve::preset(sf2, &pool, preset, &mut regions);
-                Preset {
+                resolve::preset(sf2, &pool, &defaults, preset, &mut regions)?;
+                Ok(Preset {
                     name: preset.name,
                     bank: preset.bank,
                     number: preset.number,
                     regions: first..regions.len() as u32,
-                }
+                })
             })
-            .collect();
+            .collect::<Result<_, BankError>>()?;
         Ok(Self {
             pool,
             presets,

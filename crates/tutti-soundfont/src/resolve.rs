@@ -1,7 +1,8 @@
 //! Laying a preset's zones over its instruments' (§9.4) and pairing linked samples (§7.10).
 
-use crate::bank::Region;
+use crate::bank::{BankError, Region};
 use crate::layer::{GENERATORS, Layer};
+use crate::modulator::{self, Root};
 use crate::pool::{self, Pool};
 use alloc::vec;
 use alloc::vec::Vec;
@@ -120,38 +121,57 @@ struct Zoned {
     channel: SampleChannel,
 }
 
+/// What one preset zone brings to each zone of its instrument.
+struct Above<'a> {
+    zone: &'a PresetZone,
+    generators: Option<&'a ValueGenerators>,
+    modulators: Vec<Root>,
+}
+
 /// The layer of one preset zone over one instrument zone, if anything can sound.
 fn zoned(
     sf2: &Sf2<'_>,
     pool: &Pool,
-    preset: (&PresetZone, Option<&ValueGenerators>),
+    defaults: &[Root],
+    above: &Above<'_>,
     ranges: (KeyRange, VelocityRange),
     zone: &InstrumentZone,
     global: Option<&InstrumentGlobal>,
-) -> Option<Zoned> {
+) -> Result<Option<Zoned>, BankError> {
     let header = &sf2[zone.sample];
     // A sample of an unknown type, or one in a ROM the file does not carry, has nothing to play
     // (§5.4, §10.3).
-    let kind = header.kind.filter(|kind| !kind.rom)?;
+    let Some(kind) = header.kind.filter(|kind| !kind.rom) else {
+        return Ok(None);
+    };
     // The bank has been refused if any sample is compressed.
     let SampleSource::Pcm(span) = header.source else {
-        return None;
+        return Ok(None);
     };
     let set = sample_generators(
         &zone.sample_generators,
         global.map(|global| &global.sample_generators),
     );
     let view = pool::view(span, pool.len());
-    let layout = layout(span, &set, view.len())?;
+    let Some(layout) = layout(span, &set, view.len()) else {
+        return Ok(None);
+    };
 
-    let (preset_zone, preset_global) = preset;
+    // The default modulators, then the global zone's over them, then the local zone's (§9.5.1).
+    let mut modulators = defaults.to_vec();
+    if let Some(global) = global {
+        modulator::replace(&mut modulators, modulator::trees(&global.modulators)?);
+    }
+    modulator::replace(&mut modulators, modulator::trees(&zone.modulators)?);
+    modulator::add(&mut modulators, &above.modulators);
+
     let instrument = Level {
         local: &zone.generators,
         global: global.map(|global| &global.generators),
     };
     let added = Level {
-        local: &preset_zone.generators,
-        global: preset_global,
+        local: &above.zone.generators,
+        global: above.generators,
     };
     let mut sums = [0; GENERATORS];
     let mut instant = 0;
@@ -176,14 +196,15 @@ fn zoned(
         root_key: set.root_key.flatten().unwrap_or(header.original_key),
         forced_key: set.key.flatten(),
         forced_velocity: set.velocity.flatten(),
+        modulators: modulator::flatten(&modulators),
     };
-    Some(Zoned {
+    Ok(Some(Zoned {
         layer,
         keys: ranges.0,
         velocities: ranges.1,
         class: set.exclusive_class.flatten(),
         channel: kind.channel,
-    })
+    }))
 }
 
 /// The position of the other half of the pair `zones[at]` belongs to: the first untaken zone
@@ -247,7 +268,13 @@ fn regions(mut zones: Vec<Zoned>, out: &mut Vec<Region>) {
 }
 
 /// Appends the regions of `preset`, in file order.
-pub(crate) fn preset(sf2: &Sf2<'_>, pool: &Pool, preset: &Preset, out: &mut Vec<Region>) {
+pub(crate) fn preset(
+    sf2: &Sf2<'_>,
+    pool: &Pool,
+    defaults: &[Root],
+    preset: &Preset,
+    out: &mut Vec<Region>,
+) -> Result<(), BankError> {
     let global = preset.global.as_ref();
     for preset_zone in &preset.zones {
         let instrument = &sf2[preset_zone.instrument];
@@ -255,6 +282,16 @@ pub(crate) fn preset(sf2: &Sf2<'_>, pool: &Pool, preset: &Preset, out: &mut Vec<
         let keys = stated(preset_zone.keys, global.and_then(|g| g.keys)).unwrap_or(KeyRange::FULL);
         let velocities = stated(preset_zone.velocities, global.and_then(|g| g.velocities))
             .unwrap_or(VelocityRange::FULL);
+        let mut modulators = match global {
+            Some(global) => modulator::trees(&global.modulators)?,
+            None => Vec::new(),
+        };
+        modulator::replace(&mut modulators, modulator::trees(&preset_zone.modulators)?);
+        let above = Above {
+            zone: preset_zone,
+            generators: global.map(|g| &g.generators),
+            modulators,
+        };
         let zones = instrument
             .zones
             .iter()
@@ -264,10 +301,10 @@ pub(crate) fn preset(sf2: &Sf2<'_>, pool: &Pool, preset: &Preset, out: &mut Vec<
                     .unwrap_or(VelocityRange::FULL);
                 // A preset's ranges filter the instrument's (§9.4).
                 let ranges = (keys.intersect(own)?, velocities.intersect(own_velocities)?);
-                let added = (preset_zone, global.map(|g| &g.generators));
-                zoned(sf2, pool, added, ranges, zone, shared)
+                zoned(sf2, pool, defaults, &above, ranges, zone, shared).transpose()
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
         regions(zones, out);
     }
+    Ok(())
 }

@@ -7,11 +7,20 @@
 //!
 //! "SoundFont" is a trademark registered to E-mu Systems, Inc.
 //!
+//! # Modulators
+//!
+//! [`Layer::value`] is a generator's value for one note: the amounts of the zones, the
+//! modulators (§9.5) with the nine default ones of §8.4, and the channel's NRPN offset (§9.6),
+//! clamped to the generator's range (§10.5). The tenth default modulator, pitch wheel to pitch
+//! (§8.4.10), is the host's: it gives the channel's pitch, tuning and wheel together.
+//!
 //! # Readings of the specification
 //!
 //! Where the text is unclear or disagrees with itself, the item concerned states the reading and
-//! cites the section: [`Layer::layout`] (where a sample ends and when it loops) and
-//! [`Layer::is_instant`] (the time -32768).
+//! cites the section: [`Layer::layout`] (where a sample ends and when it loops),
+//! [`Layer::is_instant`] (the time -32768), [`Layer::value`] (how a source maps, the default
+//! modulators' slips, links, and the NRPN reach) and [`Bank::new`] (which modulators are
+//! identical).
 
 #![cfg_attr(not(test), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -20,10 +29,13 @@
 extern crate alloc;
 
 mod bank;
+mod channel;
 mod layer;
+mod modulator;
 mod pool;
 mod resolve;
 
 pub use bank::{Bank, BankError, PresetBank, PresetId, PresetInfo, Region, RegionId};
-pub use layer::Layer;
+pub use channel::ChannelInputs;
+pub use layer::{Layer, NoteSources};
 pub use pool::SamplePoints;

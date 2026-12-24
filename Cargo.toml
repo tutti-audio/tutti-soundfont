@@ -42,6 +42,10 @@ tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "6
 tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "5ebba0a9802339f96eaa8fa39fe1602e259b0d11", version = "0.1.0", default-features = false }
 # `no_std`: the `Error` derive of the error types, with core's `Error`.
 thiserror = { version = "2", default-features = false }
+# `ControllerState`, a channel's controllers, and SoundFont's NRPN values.
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "5ebba0a9802339f96eaa8fa39fe1602e259b0d11", version = "0.1.0", default-features = false }
+# The concave and convex curves.
+tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "5ca95f574a570c1d78d6b834eef6c7b79323bb03", version = "0.1.0" }
 # The sample layout and reader of a voice.
 tutti-dsp-sample = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "5ca95f574a570c1d78d6b834eef6c7b79323bb03", version = "0.1.0" }
 tutti-soundfont-file = { path = "crates/tutti-soundfont-file", version = "0.1.0" }
