@@ -400,7 +400,7 @@ dependencies = [
 [[package]]
 name = "tutti-vorbis"
 version = "0.1.0"
-source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=3193e7ae0807f716262f50a7f82fd3a353e4a914#3193e7ae0807f716262f50a7f82fd3a353e4a914"
+source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=7891adb10d367d92be0196174e2787cf593d60ed#7891adb10d367d92be0196174e2787cf593d60ed"
 dependencies = [
  "libm",
  "thiserror",
