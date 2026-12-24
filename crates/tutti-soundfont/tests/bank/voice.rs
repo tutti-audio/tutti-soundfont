@@ -1,0 +1,782 @@
+//! The voice. Each expected figure is a formula of the specification worked here; the samples are
+//! a constant, whose frames show the gains, and a sine, whose frames show the pitch and the
+//! filter.
+
+use core::f64::consts::PI;
+
+use assert_no_alloc::assert_no_alloc;
+use tutti_soundfont::{Bank, Glide, Mix, Outputs, RegionId, Strike, Voice, VoiceSettings};
+use tutti_soundfont_file_testing::{Generator, Sample, amount, zone};
+use tutti_ump::controller_state::ControllerState;
+use tutti_units::{Amplitude, Bipolar, Cents, Normalized, SampleRate, Seconds};
+
+use crate::modulators::{channel, send, u7};
+use crate::{file, load, note, sounding};
+use tutti_soundfont_file_testing::{instrument, sample};
+
+const RATE: f64 = 48_000.0;
+
+const MOD_LFO_TO_PITCH: u16 = 5;
+const VIB_LFO_TO_PITCH: u16 = 6;
+const MOD_ENV_TO_PITCH: u16 = 7;
+const CUTOFF: u16 = 8;
+const RESONANCE: u16 = 9;
+const MOD_LFO_TO_CUTOFF: u16 = 10;
+const MOD_ENV_TO_CUTOFF: u16 = 11;
+const MOD_LFO_TO_VOLUME: u16 = 13;
+const CHORUS: u16 = 15;
+const REVERB: u16 = 16;
+const PAN: u16 = 17;
+const DELAY_MOD_LFO: u16 = 21;
+const FREQ_MOD_LFO: u16 = 22;
+const FREQ_VIB_LFO: u16 = 24;
+const ATTACK_MOD: u16 = 26;
+const SUSTAIN_MOD: u16 = 29;
+const RELEASE_MOD: u16 = 30;
+const DELAY_MOD: u16 = 25;
+const HOLD_MOD: u16 = 27;
+const DELAY_VOL: u16 = 33;
+const ATTACK_VOL: u16 = 34;
+const HOLD_VOL: u16 = 35;
+const DECAY_VOL: u16 = 36;
+const SUSTAIN_VOL: u16 = 37;
+const RELEASE_VOL: u16 = 38;
+const KEY_TO_HOLD: u16 = 39;
+const KEY_TO_DECAY: u16 = 40;
+const KEYNUM: u16 = 46;
+const VELOCITY: u16 = 47;
+const COARSE_TUNE: u16 = 51;
+const FINE_TUNE: u16 = 52;
+const MODES: u16 = 54;
+const SCALE_TUNING: u16 = 56;
+const EXCLUSIVE_CLASS: u16 = 57;
+
+/// A bank of one zone with these generators over `points`, whose header is start, end and loop.
+fn bank(points: &[i16], header: [u32; 4], generators: Vec<Generator>) -> Bank {
+    let mut generators = generators;
+    generators.push(sample(0));
+    let mut file = file(vec![zone([instrument(0)])], vec![zone(generators)]);
+    let zeros = [0; 46];
+    let smpl = points.iter().chain(&zeros);
+    file.smpl = Some(smpl.flat_map(|p| p.to_le_bytes()).collect());
+    file.samples = vec![Sample {
+        points: header,
+        rate: 48_000,
+        ..Sample::default()
+    }];
+    load(&file)
+}
+
+/// A loop of half full scale, so that a dry plane at the centre pan reads a quarter of the gain.
+fn constant(mut generators: Vec<Generator>) -> Bank {
+    generators.push(amount(MODES, 1));
+    bank(&[16_384; 100], [0, 100, 10, 90], generators)
+}
+
+/// The sine of [`tone`], 100 points a period.
+fn sine_point(at: usize) -> i16 {
+    (16_000.0 * (2.0 * PI * at as f64 / 100.0).sin()).round() as i16
+}
+
+/// A looped sine of 480 Hz at the root key, 60.
+fn tone(mut generators: Vec<Generator>) -> Bank {
+    generators.push(amount(MODES, 1));
+    let points: Vec<i16> = (0..1000).map(sine_point).collect();
+    bank(&points, [0, 1000, 100, 900], generators)
+}
+
+/// The volume envelope out of the way: full from the first frame.
+fn instant() -> Vec<Generator> {
+    [DELAY_VOL, ATTACK_VOL, HOLD_VOL]
+        .map(|generator| amount(generator, -32_768))
+        .to_vec()
+}
+
+fn strike(bank: &Bank, key: u8) -> Strike {
+    let region: RegionId = sounding(bank, key, 127)[0];
+    Strike {
+        region,
+        key: note(key),
+        velocity: u7(127),
+        offset: Cents::new(0.0),
+        glide: None,
+    }
+}
+
+fn started(bank: &Bank, key: u8, channel: &ControllerState) -> Voice {
+    let mut voice = Voice::new(VoiceSettings {
+        rate: SampleRate::HZ_48000,
+    });
+    voice.start(bank, strike(bank, key), channel);
+    voice
+}
+
+/// The next `frames` of `voice`: dry, reverb and chorus, left and right.
+fn render_with(
+    voice: &mut Voice,
+    bank: &Bank,
+    channel: &ControllerState,
+    frames: usize,
+    pitch: f64,
+    mix: Mix,
+) -> [Vec<f64>; 6] {
+    let mut planes: [Vec<f64>; 6] = core::array::from_fn(|_| vec![0.0; frames]);
+    let [a, b, c, d, e, f] = &mut planes;
+    let out = Outputs {
+        dry: [a, b],
+        reverb: [c, d],
+        chorus: [e, f],
+    };
+    voice.render(bank, channel, Cents::new(pitch), mix, out);
+    planes
+}
+
+fn render(voice: &mut Voice, bank: &Bank, frames: usize) -> Vec<f64> {
+    let [dry, ..] = render_with(voice, bank, &channel(), frames, 0.0, Mix::default());
+    dry
+}
+
+/// The dry left of a new note of `key`.
+fn played(bank: &Bank, key: u8, frames: usize) -> Vec<f64> {
+    render(&mut started(bank, key, &channel()), bank, frames)
+}
+
+/// The frames a period takes, from the rising crossings of zero.
+fn period(frames: &[f64]) -> f64 {
+    let rising: Vec<f64> = frames
+        .windows(2)
+        .enumerate()
+        .filter(|(_, pair)| pair[0] < 0.0 && pair[1] >= 0.0)
+        .map(|(at, pair)| at as f64 - pair[0] / (pair[1] - pair[0]))
+        .collect();
+    assert!(rising.len() > 2, "no periods");
+    (rising[rising.len() - 1] - rising[0]) / (rising.len() - 1) as f64
+}
+
+#[track_caller]
+fn near(got: f64, expected: f64, part: f64) {
+    assert!(
+        (got - expected).abs() <= part * expected.abs().max(1e-12),
+        "{got} is not {expected}"
+    );
+}
+
+/// Seconds of a time in timecents, as frames.
+fn frames_of(timecents: f64) -> f64 {
+    RATE * 2.0_f64.powf(timecents / 1200.0)
+}
+
+fn db(decibels: f64) -> f64 {
+    10.0_f64.powf(decibels / 20.0)
+}
+
+/// Spec: sf2/9.1.1#1, sf2/9.3#3, sf2/7.10#23
+#[test]
+fn a_note_sounds_its_pitch() {
+    let cases = [
+        // Generators, key, the channel's pitch, cents above 480 Hz.
+        (vec![], 60, 0.0, 0.0),
+        (vec![], 72, 0.0, 1200.0),
+        (vec![], 53, 0.0, -700.0),
+        (vec![amount(SCALE_TUNING, 50)], 84, 0.0, 1200.0),
+        (
+            vec![amount(COARSE_TUNE, 7), amount(FINE_TUNE, -30)],
+            60,
+            0.0,
+            670.0,
+        ),
+        (vec![], 60, 350.0, 350.0),
+    ];
+    for (generators, key, pitch, cents) in cases {
+        let bank = tone(generators);
+        let mut voice = started(&bank, key, &channel());
+        let [dry, ..] = render_with(&mut voice, &bank, &channel(), 24_000, pitch, Mix::default());
+        near(period(&dry), 100.0 / 2.0_f64.powf(cents / 1200.0), 1e-4);
+    }
+}
+
+/// Half the sample's rate is an octave down, the header's correction is added, and so is the
+/// note's tuning.
+///
+/// Spec: sf2/7.10#23
+#[test]
+fn the_sample_s_rate_and_correction_and_the_note_s_tuning_are_in_the_pitch() {
+    let mut low = file(
+        vec![zone([instrument(0)])],
+        vec![zone([amount(MODES, 1), sample(0)])],
+    );
+    let points: Vec<i16> = (0..1000).map(sine_point).collect();
+    let smpl = points.iter().chain(&[0; 46]);
+    low.smpl = Some(smpl.flat_map(|p| p.to_le_bytes()).collect());
+    low.samples = vec![Sample {
+        points: [0, 1000, 100, 900],
+        rate: 24_000,
+        correction: 40,
+        ..Sample::default()
+    }];
+    let bank = load(&low);
+    let mut voice = started(&bank, 60, &channel());
+    voice.tune(Cents::new(10.0));
+    let dry = render(&mut voice, &bank, 24_000);
+    near(period(&dry), 200.0 / 2.0_f64.powf(50.0 / 1200.0), 1e-4);
+}
+
+#[test]
+fn a_glide_arrives_at_a_constant_rate() {
+    let bank = tone(vec![]);
+    let mut struck = strike(&bank, 60);
+    struck.glide = Some(Glide {
+        from: Cents::new(-2400.0),
+        time: Seconds::new(1.0),
+    });
+    let mut voice = Voice::new(VoiceSettings {
+        rate: SampleRate::HZ_48000,
+    });
+    voice.start(&bank, struck, &channel());
+    let dry = render(&mut voice, &bank, 60_000);
+    // Half way through the glide, an octave below.
+    near(period(&dry[23_000..25_000]), 200.0, 1e-2);
+    near(period(&dry[50_000..]), 100.0, 1e-4);
+}
+
+/// A sample of 100 points: full up to 90, then negative, looped from 10 to 90.
+fn marked(mode: i16) -> Bank {
+    let mut points = [16_384; 100];
+    points[90..].fill(-16_384);
+    let mut generators = instant();
+    generators.extend([amount(MODES, mode), amount(RELEASE_VOL, 1200)]);
+    bank(&points, [0, 100, 10, 90], generators)
+}
+
+/// Spec: sf2/8.1#21, sf2/9.1.2#1
+#[test]
+fn the_loop_modes_follow_the_key() {
+    let goes_on = |mode| {
+        let bank = marked(mode);
+        let mut voice = started(&bank, 60, &channel());
+        let down = render(&mut voice, &bank, 1000);
+        voice.release();
+        let after = render(&mut voice, &bank, 1000);
+        let tail = |frames: &[f64]| frames.iter().any(|&x| x < 0.0);
+        (tail(&down), tail(&after), voice.is_ended())
+    };
+    // Unlooped plays to its end and is over; the loop goes on; until release, the tail follows.
+    assert_eq!(goes_on(0), (true, false, true));
+    assert_eq!(goes_on(1), (false, false, false));
+    assert_eq!(goes_on(3), (false, true, true));
+}
+
+/// Spec: sf2/6.3#10
+#[test]
+fn a_loop_plays_its_start_after_the_point_before_its_end() {
+    let points: Vec<i16> = (0..20).map(|at| at * 1000).collect();
+    let mut generators = instant();
+    generators.push(amount(MODES, 1));
+    let bank = bank(&points, [0, 20, 5, 9], generators);
+    let dry = played(&bank, 60, 16);
+    let read: Vec<i32> = dry
+        .iter()
+        .map(|x| (x * 4.0 * 32.768).round() as i32 / 2)
+        .collect();
+    assert_eq!(read, [0, 1, 2, 3, 4, 5, 6, 7, 8, 5, 6, 7, 8, 5, 6, 7]);
+}
+
+/// Delay, attack, hold, decay and release at their timecents, the sustain at 120 cB.
+///
+/// Spec: sf2/9.1.7#1, sf2/9.1.7#2, sf2/9.1.7#4, sf2/9.3#1, sf2/9.3#4, sf2/9.1.4#1
+#[test]
+fn the_volume_envelope_takes_its_times() {
+    let bank = constant(vec![
+        amount(DELAY_VOL, -3600),
+        amount(ATTACK_VOL, -2400),
+        amount(HOLD_VOL, -3600),
+        amount(DECAY_VOL, 0),
+        amount(SUSTAIN_VOL, 120),
+        amount(RELEASE_VOL, -1200),
+    ]);
+    let (delay, attack, hold) = (frames_of(-3600.0), frames_of(-2400.0), frames_of(-3600.0));
+    let (decay, release) = (frames_of(0.0), frames_of(-1200.0));
+    let mut voice = started(&bank, 60, &channel());
+    let down = render(&mut voice, &bank, 64_000);
+    let at = |frame: f64| down[frame as usize] / 0.25;
+    assert_eq!(at(delay * 0.9), 0.0);
+    near(at(delay + attack * 0.25), 0.25, 0.01);
+    near(at(delay + attack * 0.75), 0.75, 0.01);
+    near(at(delay + attack + hold * 0.9), 1.0, 1e-9);
+    // The decay falls 100 dB in its time, so 6 dB in 6 hundredths of it.
+    near(at(delay + attack + hold + decay * 0.06), db(-6.0), 0.01);
+    near(at(delay + attack + hold + decay * 0.5), db(-12.0), 1e-9);
+    voice.release();
+    let after = render(&mut voice, &bank, 24_000);
+    near(after[(release * 0.2) as usize] / 0.25, db(-32.0), 0.01);
+    near(after[(release * 0.5) as usize] / 0.25, db(-62.0), 0.01);
+    assert!(voice.is_ended());
+    assert_eq!(after[23_999], 0.0);
+}
+
+/// Spec: sf2/9.1.7#6
+#[test]
+fn the_key_scales_hold_and_decay() {
+    // At key 60 the hold is -1200 timecents, half a second; 100 a key.
+    let bank = constant(vec![
+        amount(HOLD_VOL, -1200),
+        amount(KEY_TO_HOLD, 100),
+        amount(DECAY_VOL, -12_000),
+        amount(SUSTAIN_VOL, 200),
+    ]);
+    for (key, hold) in [(60, 24_000.0), (72, 12_000.0), (48, 48_000.0)] {
+        let dry = played(&bank, key, 50_000);
+        near(dry[(hold * 0.95) as usize], 0.25, 1e-9);
+        near(dry[(hold + 400.0) as usize], 0.25 * db(-20.0), 1e-9);
+    }
+    for (key, decay) in [(60, 24_000.0), (72, 12_000.0)] {
+        let mut generators = instant();
+        generators.extend([
+            amount(DECAY_VOL, -1200),
+            amount(KEY_TO_DECAY, 100),
+            amount(SUSTAIN_VOL, 400),
+        ]);
+        let dry = played(&constant(generators), key, 30_000);
+        near(dry[(decay * 0.2) as usize], 0.25 * db(-20.0), 0.01);
+    }
+}
+
+/// Spec: sf2/8.1#25
+#[test]
+fn a_time_of_minus_32768_takes_no_time() {
+    let dry = played(&constant(instant()), 60, 8);
+    assert_eq!(dry, [0.25; 8]);
+    // The default attack is a millisecond: 48 frames.
+    let dry = played(&constant(vec![]), 60, 128);
+    assert_eq!(dry[0], 0.0);
+}
+
+/// The attack is convex: half way through it the level is `1 + 20 log10(0.5) / 96`. The decay and
+/// the release are straight lines.
+///
+/// Spec: sf2/9.1.7#3, sf2/9.1.7#5, sf2/9.1.7#7
+#[test]
+fn the_modulation_envelope_moves_the_pitch_along_its_shape() {
+    let bank = tone(vec![
+        amount(MOD_ENV_TO_PITCH, 1200),
+        amount(ATTACK_MOD, 1200),
+        amount(SUSTAIN_MOD, 500),
+        amount(RELEASE_MOD, 1200),
+        amount(RELEASE_VOL, 4800),
+    ]);
+    let ratio_of = |frames: &[f64]| 100.0 / period(frames);
+    let mut voice = started(&bank, 60, &channel());
+    let dry = render(&mut voice, &bank, 192_000);
+    // The attack takes 2 s: 96000 frames.
+    let half = 1.0 + 20.0 * 0.5_f64.log10() / 96.0;
+    near(ratio_of(&dry[47_500..48_500]), 2.0_f64.powf(half), 2e-3);
+    near(ratio_of(&dry[150_000..]), 2.0_f64.powf(0.5), 1e-4);
+    voice.release();
+    // The whole range in 2 s, so from a half a quarter is reached after half a second.
+    let after = render(&mut voice, &bank, 48_000);
+    near(ratio_of(&after[23_500..24_500]), 2.0_f64.powf(0.25), 2e-3);
+}
+
+/// The largest frame after the filter has had time to ring up.
+fn peak(frames: &[f64]) -> f64 {
+    frames[frames.len() / 2..]
+        .iter()
+        .fold(0.0, |a, &x| a.max(x.abs()))
+}
+
+/// The pitch argument that makes [`tone`] sound `frequency`.
+fn cents_to(frequency: f64) -> f64 {
+    1200.0 * (frequency / 480.0).log2()
+}
+
+/// Cutoff 8100 cents, 880 Hz at these figures. With no resonance the filter is Butterworth: 3 dB
+/// down at the cutoff and `1 / sqrt(1 + 4^4)` where the warped frequency is four times it.
+///
+/// Spec: sf2/9.1.3#1, sf2/9.3#2
+#[test]
+fn the_filter_is_a_second_order_low_pass_at_its_cutoff() {
+    let bank = tone(vec![amount(CUTOFF, 8100)]);
+    let dry_bank = tone(vec![]);
+    let cutoff = 440.0 * 2.0_f64.powf(1200.0 / 1200.0);
+    let warped = (PI * cutoff / RATE).tan();
+    for (times, gain) in [(1.0, 0.5_f64.sqrt()), (4.0, 1.0 / 257.0_f64.sqrt())] {
+        let frequency = RATE / PI * (times * warped).atan();
+        let heard = |bank: &Bank| {
+            let mut voice = started(bank, 60, &channel());
+            let pitch = cents_to(frequency);
+            let [dry, ..] =
+                render_with(&mut voice, bank, &channel(), 48_000, pitch, Mix::default());
+            peak(&dry)
+        };
+        near(heard(&bank) / heard(&dry_bank), gain, 0.01);
+    }
+}
+
+/// A resonance of 200 cB: a peak 20 dB over the gain at DC, which is 10 dB down.
+///
+/// Spec: sf2/9.1.3#2
+#[test]
+fn the_resonance_is_the_peak_over_the_gain_at_dc() {
+    let generators = vec![amount(CUTOFF, 8100), amount(RESONANCE, 200)];
+    let dc = played(&constant(generators.clone()), 60, 24_000);
+    near(dc[23_999], 0.25 * db(-10.0), 1e-6);
+
+    // A second-order low-pass of peak 10 has `q^2 = (100 + 10 sqrt(99)) / 2`, and peaks at
+    // `sqrt(1 - 1 / (2 q^2))` of its cutoff.
+    let square: f64 = (100.0 + 10.0 * 99.0_f64.sqrt()) / 2.0;
+    let warped = (PI * 880.0 / RATE).tan() * (1.0 - 1.0 / (2.0 * square)).sqrt();
+    let pitch = cents_to(RATE / PI * warped.atan());
+    let heard = |bank: &Bank| {
+        let mut voice = started(bank, 60, &channel());
+        let [dry, ..] = render_with(&mut voice, bank, &channel(), 48_000, pitch, Mix::default());
+        peak(&dry)
+    };
+    near(
+        heard(&tone(generators)) / heard(&tone(vec![])),
+        db(10.0),
+        0.01,
+    );
+}
+
+/// Spec: sf2/9.1.3#3
+#[test]
+fn an_open_filter_leaves_the_frames_as_the_sample_has_them() {
+    let dry = played(&tone(instant()), 60, 1000);
+    let expected: Vec<f64> = (0..1000)
+        .map(|at| f64::from(sine_point(at)) / 32_768.0 * 0.5)
+        .collect();
+    assert_eq!(dry, expected);
+    // A resonance alone filters.
+    let mut ringing = instant();
+    ringing.push(amount(RESONANCE, 100));
+    assert_ne!(played(&tone(ringing), 60, 1000), expected);
+}
+
+/// Spec: sf2/9.1.7#7
+#[test]
+fn the_modulation_envelope_moves_the_cutoff() {
+    // Full from the first frame and on, at no sustain fall.
+    let open = |cutoff, depth| {
+        let mut generators = instant();
+        generators.extend([
+            amount(DELAY_MOD, -32_768),
+            amount(ATTACK_MOD, -32_768),
+            amount(HOLD_MOD, -32_768),
+            amount(CUTOFF, cutoff),
+            amount(MOD_ENV_TO_CUTOFF, depth),
+        ]);
+        played(&tone(generators), 72, 2000)
+    };
+    assert_eq!(open(8100, 1200), open(9300, 0));
+    assert_ne!(open(8100, 1200), open(8100, 0));
+}
+
+/// The LFOs rest through their delay, then are triangles that rise first: the volume moves by the
+/// depth at each look, every 64 frames, and is there 64 frames on.
+///
+/// Spec: sf2/9.1.6#1, sf2/9.1.6#2
+#[test]
+fn the_modulation_lfo_is_a_delayed_triangle() {
+    let bank = constant(vec![
+        amount(DELAY_MOD_LFO, -3600),
+        amount(FREQ_MOD_LFO, -851),
+        amount(MOD_LFO_TO_VOLUME, 100),
+    ]);
+    let dry = played(&bank, 60, 48_000);
+    let delay = frames_of(-3600.0);
+    let rate = 440.0 * 2.0_f64.powf((-851.0 - 6900.0) / 1200.0);
+    for period in [10, 90, 93, 150, 300, 450, 600] {
+        let looked = f64::from(period * 64);
+        let phase = ((looked - delay).max(0.0) * rate / RATE).fract();
+        let triangle = if phase < 0.25 {
+            4.0 * phase
+        } else if phase < 0.75 {
+            2.0 - 4.0 * phase
+        } else {
+            4.0 * phase - 4.0
+        };
+        near(
+            dry[period as usize * 64 + 63],
+            0.25 * db(10.0 * triangle),
+            1e-6,
+        );
+    }
+}
+
+/// Spec: sf2/9.1.6#2
+#[test]
+fn the_lfos_move_the_pitch_and_the_cutoff() {
+    // 0.25 Hz: at its peak after a second.
+    for (to_pitch, frequency) in [
+        (MOD_LFO_TO_PITCH, FREQ_MOD_LFO),
+        (VIB_LFO_TO_PITCH, FREQ_VIB_LFO),
+    ] {
+        let bank = tone(vec![amount(to_pitch, 600), amount(frequency, -6037)]);
+        let dry = played(&bank, 60, 50_000);
+        near(
+            100.0 / period(&dry[47_000..49_000]),
+            2.0_f64.powf(0.5),
+            5e-3,
+        );
+    }
+    let swept = |depth| {
+        let bank = tone(vec![
+            amount(CUTOFF, 6000),
+            amount(FREQ_MOD_LFO, -6037),
+            amount(MOD_LFO_TO_CUTOFF, depth),
+        ]);
+        peak(&played(&bank, 60, 96_000))
+    };
+    assert!(swept(3600) > 2.0 * swept(0));
+}
+
+/// Spec: sf2/9.1.5#1
+#[test]
+fn pan_splits_the_dry_signal_linearly() {
+    for (pan, left, right) in [
+        (-500, 1.0, 0.0),
+        (-250, 0.75, 0.25),
+        (0, 0.5, 0.5),
+        (500, 0.0, 1.0),
+    ] {
+        let mut generators = instant();
+        generators.push(amount(PAN, pan));
+        let bank = constant(generators);
+        let mut voice = started(&bank, 60, &channel());
+        let [l, r, ..] = render_with(&mut voice, &bank, &channel(), 4, 0.0, Mix::default());
+        assert_eq!((l[3], r[3]), (0.5 * left, 0.5 * right), "{pan}");
+    }
+}
+
+/// Spec: sf2/9.1.5#2, sf2/9.3#5
+#[test]
+fn the_sends_take_their_share_after_the_pan() {
+    let mut generators = instant();
+    generators.extend([amount(PAN, -250), amount(REVERB, 250), amount(CHORUS, 100)]);
+    let bank = constant(generators);
+    let mut channel = channel();
+    send(&mut channel, 91, 64);
+    let frame = |mix| {
+        let mut voice = started(&bank, 60, &channel);
+        render_with(&mut voice, &bank, &channel, 4, 0.0, mix).map(|plane| plane[3])
+    };
+    let dry = [0.375, 0.125];
+    // 250 and 200 * 64 / 128 tenths of a percent.
+    let expected = [
+        dry[0],
+        dry[1],
+        dry[0] * 0.35,
+        dry[1] * 0.35,
+        dry[0] * 0.1,
+        dry[1] * 0.1,
+    ];
+    for (got, expected) in frame(Mix::default()).into_iter().zip(expected) {
+        near(got, expected, 1e-12);
+    }
+    let given = frame(Mix {
+        gain: Amplitude::clamped(0.5),
+        pan: Bipolar::clamped(0.5),
+        reverb: Some(Normalized::clamped(1.0)),
+        chorus: Some(Normalized::clamped(0.0)),
+    });
+    assert_eq!(given, [0.125, 0.125, 0.125, 0.125, 0.0, 0.0]);
+}
+
+/// Controller 7 falls from 127 to 64 between two calls: the gain glides over 64 frames.
+///
+/// Spec: sf2/9.5#20
+#[test]
+fn a_controller_moves_a_sounding_note() {
+    let bank = constant(instant());
+    let mut channel = channel();
+    let mut voice = started(&bank, 60, &channel);
+    let [before, ..] = render_with(&mut voice, &bank, &channel, 128, 0.0, Mix::default());
+    assert_eq!(before[127], 0.25);
+    send(&mut channel, 7, 64);
+    let [after, ..] = render_with(&mut voice, &bank, &channel, 128, 0.0, Mix::default());
+    let to = 0.25 * (64.0_f64 / 127.0).powi(2);
+    near(after[31], (0.25 + to) / 2.0, 1e-9);
+    near(after[63], to, 1e-9);
+    near(after[127], to, 1e-9);
+}
+
+/// Spec: sf2/8.1#23
+#[test]
+fn a_forced_key_and_velocity_take_the_note_s_place() {
+    let bank = tone(vec![amount(KEYNUM, 72), amount(VELOCITY, 64)]);
+    let dry = played(&bank, 48, 24_000);
+    near(period(&dry), 50.0, 1e-4);
+    // Velocity 64 attenuates by the square and darkens the filter.
+    let loud = peak(&played(
+        &tone(vec![amount(KEYNUM, 72), amount(VELOCITY, 127)]),
+        48,
+        24_000,
+    ));
+    near(peak(&dry) / loud, (64.0_f64 / 127.0).powi(2), 0.01);
+}
+
+#[test]
+fn a_damped_note_falls_in_milliseconds() {
+    let mut generators = instant();
+    generators.extend([amount(EXCLUSIVE_CLASS, 3), amount(RELEASE_VOL, 4800)]);
+    let bank = constant(generators);
+    let region = sounding(&bank, 60, 127)[0];
+    assert_eq!(
+        bank.region(region)
+            .exclusive_class()
+            .map(|class| class.get()),
+        Some(3)
+    );
+    let mut voice = started(&bank, 60, &channel());
+    voice.release();
+    // Damped in the middle of a period.
+    render(&mut voice, &bank, 70);
+    assert!(!voice.is_ended());
+    voice.damp();
+    let dry = render(&mut voice, &bank, 400);
+    // 100 dB in 288 frames, from the frame it is damped.
+    near(dry[30], 0.25 * db(-100.0 * 30.0 / 288.0), 0.01);
+    assert!(voice.is_ended());
+}
+
+#[test]
+fn a_legato_note_keeps_its_envelope_and_takes_the_new_pitch() {
+    let bank = tone(vec![amount(ATTACK_VOL, 0)]);
+    let mut voice = started(&bank, 60, &channel());
+    render(&mut voice, &bank, 24_000);
+    let level = voice.level();
+    voice.retarget(note(72), u7(127), Cents::new(0.0), None);
+    assert_eq!(voice.level(), level);
+    // Half way through an attack of a second, after a delay of 2^-10 s.
+    near(level.get(), (24_000.0 - 48_000.0 / 1024.0) / 48_000.0, 1e-9);
+    let dry = render(&mut voice, &bank, 12_000);
+    near(period(&dry), 50.0, 1e-4);
+}
+
+/// A linked pair: the left sample a sine of period 100 at root key 60, the right one the same
+/// with root key 48, which gives both their pitch, an octave up.
+///
+/// Spec: sf2/7.10#22
+#[test]
+fn a_pair_plays_at_the_right_sample_s_pitch() {
+    let points: Vec<i16> = (0..1000).map(sine_point).chain([0; 46]).collect();
+    let header = |start, link, kind, original_key| Sample {
+        points: [start, start + 1000, start + 100, start + 900],
+        rate: 48_000,
+        original_key,
+        link,
+        kind,
+        ..Sample::default()
+    };
+    let hard = |side, index| zone([amount(PAN, side), amount(MODES, 1), sample(index)]);
+    let mut pair = file(
+        vec![zone([instrument(0)])],
+        vec![hard(-500, 0), hard(500, 1)],
+    );
+    pair.smpl = Some(
+        points
+            .iter()
+            .chain(&points)
+            .flat_map(|p| p.to_le_bytes())
+            .collect(),
+    );
+    pair.samples = vec![header(0, 1, 4, 60), header(1046, 0, 2, 48)];
+    let bank = load(&pair);
+    let mut voice = started(&bank, 60, &channel());
+    let [left, right, ..] = render_with(&mut voice, &bank, &channel(), 24_000, 0.0, Mix::default());
+    near(period(&left), 50.0, 1e-4);
+    assert_eq!(left, right);
+}
+
+/// A bank that moves everything a period moves.
+fn restless() -> Bank {
+    tone(vec![
+        amount(CUTOFF, 8000),
+        amount(RESONANCE, 100),
+        amount(MOD_ENV_TO_CUTOFF, 2000),
+        amount(ATTACK_MOD, -2400),
+        amount(MOD_LFO_TO_PITCH, 100),
+        amount(MOD_LFO_TO_VOLUME, 50),
+        amount(MOD_LFO_TO_CUTOFF, 500),
+        amount(VIB_LFO_TO_PITCH, 50),
+        amount(DECAY_VOL, -3000),
+        amount(SUSTAIN_VOL, 100),
+        amount(RELEASE_VOL, -2400),
+        amount(REVERB, 300),
+        amount(PAN, 100),
+    ])
+}
+
+#[test]
+fn the_frames_do_not_depend_on_how_they_are_cut() {
+    let bank = restless();
+    let cut = |length: usize| {
+        let mut voice = started(&bank, 67, &channel());
+        let mut frames: [Vec<f64>; 6] = Default::default();
+        let mut done = 0;
+        while done < 16_000 {
+            if done == 8000 {
+                voice.release();
+            }
+            let until = if done < 8000 { 8000 } else { 16_000 };
+            let count = length.min(until - done);
+            let next = render_with(&mut voice, &bank, &channel(), count, 0.0, Mix::default());
+            for (plane, next) in frames.iter_mut().zip(next) {
+                plane.extend(next);
+            }
+            done += count;
+        }
+        frames
+    };
+    let whole = cut(8000);
+    for length in [1, 7, 64, 500] {
+        assert!(cut(length) == whole, "blocks of {length}");
+    }
+}
+
+#[test]
+fn a_voice_does_not_allocate() {
+    let bank = restless();
+    let channel = channel();
+    let struck = strike(&bank, 67);
+    let mut planes = [[0.0_f32; 512]; 6];
+    let mut voice = Voice::new(VoiceSettings {
+        rate: SampleRate::HZ_48000,
+    });
+    assert_no_alloc(|| {
+        voice.start(&bank, struck, &channel);
+        for block in 0..20 {
+            let [a, b, c, d, e, f] = &mut planes;
+            let out = Outputs {
+                dry: [a, b],
+                reverb: [c, d],
+                chorus: [e, f],
+            };
+            voice.render(&bank, &channel, Cents::new(0.0), Mix::default(), out);
+            if block == 10 {
+                voice.release();
+                voice.damp();
+            }
+        }
+    });
+    assert!(voice.is_ended());
+    assert!(planes[0].iter().any(|&x| x != 0.0));
+}
+
+/// A region of another bank sounds nothing.
+#[test]
+fn a_region_the_bank_does_not_have_sounds_nothing() {
+    let two = load(&file(
+        vec![zone([instrument(0)])],
+        vec![zone([sample(0)]), zone([sample(0)])],
+    ));
+    let one = constant(instant());
+    let mut struck = strike(&two, 60);
+    struck.region = sounding(&two, 60, 127)[1];
+    let mut voice = Voice::new(VoiceSettings {
+        rate: SampleRate::HZ_48000,
+    });
+    voice.start(&one, struck, &channel());
+    assert!(voice.is_ended());
+    assert_eq!(render(&mut voice, &one, 8), [0.0; 8]);
+}

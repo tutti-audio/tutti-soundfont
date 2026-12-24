@@ -1,0 +1,696 @@
+//! One note sounding one region (§9.1).
+
+use crate::bank::{Bank, RegionId};
+use crate::channel::ChannelInputs;
+use crate::layer::{GENERATORS, Layer, NoteSources};
+use crate::pool::SamplePoints;
+use tutti_buffers::{Float, Planes, PlanesMut};
+use tutti_dsp_interpolation::{Decades, Law, Modulation, Offset};
+use tutti_dsp_oscillator::{Lfo, LfoWave};
+use tutti_dsp_sample::{Interpolation, ReadRate, SamplePoint, SampleReader};
+use tutti_dsp_section::{Svf, SvfCoefficients, SvfParts, SvfState, prewarp_clamped};
+use tutti_dsp_spatial::{PanLaw, pan_gains};
+use tutti_dsp_synthesis::{Envelope, EnvelopeCurve, EnvelopeDesign, EnvelopeStages};
+use tutti_midi1::U7;
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_soundfont_file::ValueGenerator as G;
+use tutti_units::{
+    Amplitude, Bipolar, Cents, Db, Hz, Normalized, Pan, SampleRate, Samples, Seconds,
+};
+
+/// The frames between two looks at the controls, counted from the start of the note.
+const PERIOD: usize = 64;
+
+/// Dry, reverb send and chorus send, left and right each.
+const PLANES: usize = 6;
+
+/// How long a damped note takes to fall its whole range (§8.1.2, generator 57, gives no figure).
+const DAMP: Seconds = Seconds::new(0.006);
+
+/// The fall of the volume envelope: 100 dB over the decay or release time (§8.1.2, generators 36
+/// and 38).
+const FALL: EnvelopeCurve = EnvelopeCurve::db_linear(Db::new(100.0)).unwrap();
+
+/// The modulation envelope's attack: convex, its level linear in amplitude on a 96 dB scale
+/// (§8.1.2, generator 26, and §9.1.7).
+const CONVEX_ATTACK: Law = Law::Logarithmic(Decades::new(96.0 / 20.0).unwrap());
+
+/// What a voice is made for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VoiceSettings {
+    /// The rate of the frames it renders.
+    pub rate: SampleRate,
+}
+
+/// A pitch that a note arrives from.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glide {
+    /// Where it starts, from the pitch it arrives at.
+    pub from: Cents,
+    /// How long it takes, at a constant rate.
+    pub time: Seconds,
+}
+
+/// What starts a voice.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Strike {
+    /// The region to sound, of the bank the voice starts on.
+    pub region: RegionId,
+    /// The key of the note-on.
+    pub key: NoteNumber,
+    /// The velocity of the note-on.
+    pub velocity: U7,
+    /// What the note's tuning adds to its pitch (MIDI Tuning).
+    pub offset: Cents,
+    /// The pitch it arrives from, if it glides.
+    pub glide: Option<Glide>,
+}
+
+/// What a device adds to a note beside what the bank and the channel's controllers say.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mix {
+    /// A gain over the bank's.
+    pub gain: Amplitude,
+    /// What moves the bank's position, -1 to 1 being from the middle to either end.
+    pub pan: Bipolar,
+    /// The reverb send in place of the bank's.
+    pub reverb: Option<Normalized>,
+    /// The chorus send in place of the bank's.
+    pub chorus: Option<Normalized>,
+}
+
+impl Default for Mix {
+    /// Nothing added.
+    fn default() -> Self {
+        Self {
+            gain: Amplitude::clamped(1.0),
+            pan: Bipolar::NEUTRAL,
+            reverb: None,
+            chorus: None,
+        }
+    }
+}
+
+/// The planes a voice adds to: the dry signal and what it sends to the reverb and the chorus,
+/// left then right. As many frames are rendered as the shortest has.
+#[derive(Debug)]
+pub struct Outputs<'a, F> {
+    /// The dry signal.
+    pub dry: [&'a mut [F]; 2],
+    /// The reverb send.
+    pub reverb: [&'a mut [F]; 2],
+    /// The chorus send.
+    pub chorus: [&'a mut [F]; 2],
+}
+
+/// What of the note is under way.
+#[derive(Debug, Clone, Copy)]
+struct Note {
+    region: RegionId,
+    sources: NoteSources,
+    offset: Cents,
+    /// Cents from the arrival pitch at the start, and the frames to get there.
+    glide: (f64, f64),
+    glided: u64,
+    released: bool,
+    damped: bool,
+}
+
+/// An LFO of §9.1.6 and what it was made from.
+#[derive(Debug, Clone)]
+struct Wave {
+    lfo: Lfo,
+    delay: f64,
+    rate: f64,
+    elapsed: u64,
+}
+
+impl Wave {
+    fn new(delay: f64, rate: f64, output: SampleRate) -> Self {
+        let lfo =
+            Lfo::new(LfoWave::Triangle, Hz::new(rate), output).with_delay(Seconds::new(delay));
+        Self {
+            lfo,
+            delay,
+            rate,
+            elapsed: 0,
+        }
+    }
+
+    fn set(&mut self, delay: f64, rate: f64, output: SampleRate) {
+        // A delay that is changed while it runs counts from the start of the note.
+        if delay != self.delay && (self.elapsed as f64) < self.delay * output.get() {
+            let elapsed = self.elapsed;
+            *self = Self::new(delay, rate, output);
+            self.advance(elapsed as usize);
+        } else if rate != self.rate {
+            self.rate = rate;
+            self.lfo.retarget(Hz::new(rate), output);
+        }
+    }
+
+    fn advance(&mut self, frames: usize) {
+        self.elapsed += frames as u64;
+        self.lfo.advance(Samples::new(frames));
+    }
+
+    fn value(&self) -> f64 {
+        self.lfo.value().get()
+    }
+}
+
+/// One layer of the region, sounding.
+#[derive(Debug, Clone)]
+struct Part {
+    reader: SampleReader,
+    volume: Envelope,
+    modulation: Envelope,
+    swell: Wave,
+    vibrato: Wave,
+    state: SvfState<f64>,
+    filter: SvfCoefficients<f64>,
+    bypass: bool,
+    speed: ReadRate,
+    /// The gain before the pan and the envelope.
+    gain: f64,
+    gains: [f64; PLANES],
+    steps: [f64; PLANES],
+    /// Nothing more of it sounds. It is kept, since the right sample's gives the pitch of a
+    /// pair whose left may sound on.
+    ended: bool,
+}
+
+/// The values of a layer's generators, and which of its times take none.
+#[derive(Clone, Copy)]
+struct Values {
+    of: [f64; GENERATORS],
+    instant: [bool; GENERATORS],
+}
+
+impl Values {
+    fn new(layer: &Layer, note: NoteSources, channel: &impl ChannelInputs) -> Self {
+        let mut instant = [false; GENERATORS];
+        for &generator in G::ALL {
+            instant[generator as usize] = layer.is_instant(generator);
+        }
+        Self {
+            of: layer.values(note, channel),
+            instant,
+        }
+    }
+
+    fn get(&self, generator: G) -> f64 {
+        self.of[generator as usize]
+    }
+
+    /// The time `generator` states, with `scaled` timecents added (§9.3).
+    fn seconds(&self, generator: G, scaled: f64) -> Seconds {
+        if self.instant[generator as usize] {
+            Seconds::new(0.0)
+        } else {
+            Seconds::new(ratio(self.get(generator) + scaled))
+        }
+    }
+
+    /// The gain in centibels with the modulation LFO at `swell`: down by the attenuation and by
+    /// half the resonance (§9.1.3), up by the tremolo.
+    fn level(&self, swell: f64) -> f64 {
+        -self.get(G::InitialAttenuation) - self.get(G::InitialFilterQ) / 2.0
+            + self.get(G::ModLfoToVolume) * swell
+    }
+
+    /// The volume envelope (§8.1.2, generators 33 to 40).
+    fn volume(&self, key: NoteNumber, rate: SampleRate, damped: bool) -> EnvelopeDesign {
+        let below = 60.0 - f64::from(u8::from(key));
+        let sustain = self.get(G::SustainVolEnv);
+        // 100 dB down is the end of the fall, and silence.
+        let sustain = if sustain >= 1000.0 {
+            0.0
+        } else {
+            amplitude(-sustain)
+        };
+        let stages = EnvelopeStages::new(
+            self.seconds(G::AttackVolEnv, 0.0),
+            self.seconds(G::DecayVolEnv, below * self.get(G::KeynumToVolEnvDecay)),
+            Normalized::clamped(sustain),
+            self.seconds(G::ReleaseVolEnv, 0.0),
+        )
+        .with_delay(self.seconds(G::DelayVolEnv, 0.0))
+        .with_hold(self.seconds(G::HoldVolEnv, below * self.get(G::KeynumToVolEnvHold)))
+        .with_decay_curve(FALL)
+        .with_release_curve(FALL);
+        damp(EnvelopeDesign::new(&stages, rate), damped)
+    }
+
+    /// The modulation envelope (§8.1.2, generators 25 to 32).
+    fn modulation(&self, key: NoteNumber, rate: SampleRate) -> EnvelopeDesign {
+        let below = 60.0 - f64::from(u8::from(key));
+        let stages = EnvelopeStages::new(
+            self.seconds(G::AttackModEnv, 0.0),
+            self.seconds(G::DecayModEnv, below * self.get(G::KeynumToModEnvDecay)),
+            Normalized::clamped(1.0 - self.get(G::SustainModEnv) / 1000.0),
+            self.seconds(G::ReleaseModEnv, 0.0),
+        )
+        .with_delay(self.seconds(G::DelayModEnv, 0.0))
+        .with_hold(self.seconds(G::HoldModEnv, below * self.get(G::KeynumToModEnvHold)))
+        .with_attack_curve(CONVEX_ATTACK);
+        EnvelopeDesign::new(&stages, rate)
+    }
+
+    /// The modulation and vibrato LFOs' delays in seconds and rates in hertz (§8.1.2, generators
+    /// 21 to 24).
+    fn waves(&self) -> [(f64, f64); 2] {
+        [
+            (G::DelayModLfo, G::FreqModLfo),
+            (G::DelayVibLfo, G::FreqVibLfo),
+        ]
+        .map(|(delay, rate)| (self.seconds(delay, 0.0).get(), hertz(self.get(rate))))
+    }
+}
+
+fn damp(design: EnvelopeDesign, damped: bool) -> EnvelopeDesign {
+    if damped {
+        design.with_release_within(DAMP)
+    } else {
+        design
+    }
+}
+
+/// `2^(cents / 1200)`, which is also the seconds of a time in timecents (§9.3).
+fn ratio(cents: f64) -> f64 {
+    Cents::new(cents).to_pitch_ratio()
+}
+
+/// A frequency in absolute cents (§9.3), 6900 of which is 440 Hz.
+fn hertz(cents: f64) -> f64 {
+    440.0 * ratio(cents - 6900.0)
+}
+
+/// The amplitude of a gain in centibels (§9.3).
+fn amplitude(centibels: f64) -> f64 {
+    Db::new(centibels / 10.0).to_amplitude().get()
+}
+
+/// A voice: one note sounding one [`Region`](crate::Region) of a [`Bank`] (§9.1).
+///
+/// Each layer reads its sample, filters it (§9.1.3), shapes it with the volume envelope and the
+/// gain (§9.1.4) and places it (§9.1.5). The controls (the modulators, the modulation envelope,
+/// the LFOs, the pitch, the filter's design and the gains) are read every 64 frames from the
+/// start of the note, and the gains glide to their new figures over the next 64; the sample,
+/// the volume envelope and the filter run at every frame. So the frames do not depend on how
+/// they are cut into calls of [`render`](Self::render).
+///
+/// Nothing is allocated after [`new`](Self::new), which allocates nothing either.
+///
+/// # Readings of the specification
+///
+/// - The sample is read with a cubic Hermite interpolation: §9.7 asks only for a reading that
+///   approximates the model.
+/// - Absolute cents are reckoned from 440 Hz at 6900, which puts 0 at 8.1758 Hz; the
+///   specification rounds that to 8.176 (§9.3).
+/// - The filter's resonance is the height of its peak over its gain at DC (§9.1.3), not its gain
+///   at the cutoff (§8.1.2, generator 8), and the DC gain is half of it below full. With no
+///   resonance and a cutoff of 13500 cents or more the signal is not filtered (§8.1.2,
+///   generators 8 and 9).
+/// - A sustain of the volume envelope of 100 dB or more is silence.
+/// - The LFOs' and the envelope's amounts move the cutoff from the generator's value after that
+///   is clamped, and may take it past the generator's range.
+/// - A linked pair takes the pitch, both sample and generators, of its right sample (§7.10).
+/// - Exclusive classes are the host's to apply, with [`Region::exclusive_class`] and
+///   [`damp`](Self::damp) (§8.1.2, generator 57).
+///
+/// [`Region::exclusive_class`]: crate::Region::exclusive_class
+#[derive(Debug, Clone)]
+pub struct Voice {
+    rate: SampleRate,
+    note: Option<Note>,
+    parts: [Option<Part>; 2],
+    /// Frames into the control period.
+    frame: usize,
+    /// No gain has been set, so the next is taken at once.
+    fresh: bool,
+}
+
+impl Voice {
+    /// A voice that sounds nothing.
+    #[must_use]
+    pub fn new(settings: VoiceSettings) -> Self {
+        Self {
+            rate: settings.rate,
+            note: None,
+            parts: [None, None],
+            frame: 0,
+            fresh: true,
+        }
+    }
+
+    /// Starts `strike` on `bank`, in place of whatever sounded. A region that `bank` does not
+    /// have sounds nothing.
+    pub fn start(&mut self, bank: &Bank, strike: Strike, channel: &impl ChannelInputs) {
+        let note = Note {
+            region: strike.region,
+            sources: NoteSources {
+                key: strike.key,
+                velocity: strike.velocity,
+                pressure: U7::MIN,
+            },
+            offset: strike.offset,
+            glide: self.glide(strike.glide),
+            glided: 0,
+            released: false,
+            damped: false,
+        };
+        self.note = Some(note);
+        self.parts = [None, None];
+        self.frame = 0;
+        self.fresh = true;
+        let Some(region) = bank.region_id(strike.region.into()) else {
+            return;
+        };
+        let rate = self.rate;
+        for (part, layer) in self.parts.iter_mut().zip(bank.region(region).layers()) {
+            let values = Values::new(layer, note.sources, channel);
+            let key = layer.forced_key().unwrap_or(strike.key);
+            let mut volume = Envelope::new(values.volume(key, rate, false));
+            volume.start(values.volume(key, rate, false));
+            let mut modulation = Envelope::new(values.modulation(key, rate));
+            modulation.start(values.modulation(key, rate));
+            let [swell, vibrato] = values
+                .waves()
+                .map(|(delay, frequency)| Wave::new(delay, frequency, rate));
+            *part = Some(Part {
+                reader: SampleReader::new(layer.layout()),
+                volume,
+                modulation,
+                swell,
+                vibrato,
+                state: SvfState::default(),
+                filter: SvfCoefficients::IDENTITY,
+                bypass: true,
+                speed: ReadRate::NEUTRAL,
+                gain: amplitude(values.level(0.0)),
+                gains: [0.0; PLANES],
+                steps: [0.0; PLANES],
+                ended: false,
+            });
+        }
+    }
+
+    /// Changes the sounding note to another, as a legato does: its envelopes and samples run
+    /// on, and the pitch and the modulators follow the new key and velocity. The region stays.
+    pub fn retarget(&mut self, key: NoteNumber, velocity: U7, offset: Cents, glide: Option<Glide>) {
+        let glide = self.glide(glide);
+        if let Some(note) = &mut self.note {
+            note.sources.key = key;
+            note.sources.velocity = velocity;
+            note.offset = offset;
+            note.glide = glide;
+            note.glided = 0;
+        }
+    }
+
+    /// Changes what the note's tuning adds to its pitch.
+    pub fn tune(&mut self, offset: Cents) {
+        if let Some(note) = &mut self.note {
+            note.offset = offset;
+        }
+    }
+
+    /// Changes the note's polyphonic key pressure.
+    pub fn set_pressure(&mut self, pressure: U7) {
+        if let Some(note) = &mut self.note {
+            note.sources.pressure = pressure;
+        }
+    }
+
+    /// Releases the note: the envelopes go to their release and a loop until release ends
+    /// (§9.1.2, §9.1.7).
+    pub fn release(&mut self) {
+        let Some(note) = &mut self.note else {
+            return;
+        };
+        if core::mem::replace(&mut note.released, true) {
+            return;
+        }
+        for part in self.parts.iter_mut().flatten() {
+            part.volume.release();
+            part.modulation.release();
+            part.reader.release();
+        }
+    }
+
+    /// Releases the note quickly, as a note of its exclusive class does (§8.1.2, generator 57):
+    /// its volume falls its whole range in 6 ms at most.
+    pub fn damp(&mut self) {
+        if let Some(note) = &mut self.note {
+            note.damped = true;
+        }
+        for part in self.parts.iter_mut().flatten() {
+            part.volume.release_within(DAMP);
+        }
+        self.release();
+    }
+
+    /// Whether nothing more will sound.
+    #[must_use]
+    pub fn is_ended(&self) -> bool {
+        self.parts.iter().flatten().all(|part| part.ended)
+    }
+
+    /// How loud the voice is now, before its sample: the envelope under the gain, of the loudest
+    /// layer. A host that must take a voice takes the quietest.
+    #[must_use]
+    pub fn level(&self) -> Amplitude {
+        let level = self
+            .parts
+            .iter()
+            .flatten()
+            .filter(|part| !part.ended)
+            .map(|part| part.volume.level().get() * part.gain)
+            .fold(0.0, f64::max);
+        Amplitude::clamped(level)
+    }
+
+    /// Adds the next frames to `out`.
+    ///
+    /// `bank` is the one the voice started on. `pitch` is the channel's pitch, its tuning and
+    /// pitch wheel together, which is why the pitch wheel's default modulator (§8.4.10) is not
+    /// the voice's.
+    pub fn render<F: Float>(
+        &mut self,
+        bank: &Bank,
+        channel: &impl ChannelInputs,
+        pitch: Cents,
+        mix: Mix,
+        out: Outputs<'_, F>,
+    ) {
+        let [dry_left, dry_right] = out.dry;
+        let [reverb_left, reverb_right] = out.reverb;
+        let [chorus_left, chorus_right] = out.chorus;
+        let mut planes = [
+            dry_left,
+            dry_right,
+            reverb_left,
+            reverb_right,
+            chorus_left,
+            chorus_right,
+        ];
+        let frames = planes.iter().map(|plane| plane.len()).min().unwrap_or(0);
+        let Some(region) = self
+            .note
+            .and_then(|note| bank.region_id(note.region.into()))
+        else {
+            self.parts = [None, None];
+            return;
+        };
+        let layers = bank.region(region).layers();
+        let mut done = 0;
+        while done < frames && !self.is_ended() {
+            if self.frame == 0 {
+                self.control(layers, channel, pitch, mix);
+            }
+            let count = (PERIOD - self.frame).min(frames - done);
+            for (part, layer) in self.parts.iter_mut().zip(layers) {
+                let Some(part) = part else {
+                    continue;
+                };
+                let mut sample = [F::default(); PERIOD];
+                let sample = &mut sample[..count];
+                // An ended part is silent, and its modulation runs on.
+                if !part.ended {
+                    let read = match bank.points(layer) {
+                        SamplePoints::Short(points) => part.read(points, sample),
+                        SamplePoints::Wide(points) => part.read(points, sample),
+                    };
+                    part.ended = !read;
+                }
+                let sounding = if part.ended { &[] } else { &*sample };
+                for (at, &x) in sounding.iter().enumerate() {
+                    let x: f64 = x.into();
+                    let filtered = part.filter.tick(&mut part.state, x);
+                    let y = if part.bypass { x } else { filtered };
+                    let y = y * part.volume.level().get();
+                    part.volume.advance(Samples::new(1));
+                    for ((plane, gain), step) in
+                        planes.iter_mut().zip(&mut part.gains).zip(part.steps)
+                    {
+                        *gain += step;
+                        plane[done + at] += F::from_design(y * *gain);
+                    }
+                }
+                part.modulation.advance(Samples::new(count));
+                part.swell.advance(count);
+                part.vibrato.advance(count);
+                part.ended |= part.volume.is_idle() || part.reader.is_ended();
+            }
+            if let Some(note) = &mut self.note {
+                note.glided = note.glided.saturating_add(count as u64);
+            }
+            self.frame = (self.frame + count) % PERIOD;
+            done += count;
+        }
+    }
+
+    /// Cents from the arrival pitch, and the frames to it.
+    fn glide(&self, glide: Option<Glide>) -> (f64, f64) {
+        glide.map_or((0.0, 0.0), |glide| {
+            (glide.from.get(), glide.time.get() * self.rate.get())
+        })
+    }
+
+    /// Reads the controls for the period that starts.
+    fn control(&mut self, layers: &[Layer], channel: &impl ChannelInputs, pitch: Cents, mix: Mix) {
+        let Some(note) = self.note else {
+            return;
+        };
+        let rate = self.rate;
+        let mut values = [None, None];
+        for ((part, layer), read) in self.parts.iter_mut().zip(layers).zip(&mut values) {
+            let Some(part) = part else {
+                continue;
+            };
+            let of = Values::new(layer, note.sources, channel);
+            let key = layer.forced_key().unwrap_or(note.sources.key);
+            part.volume.retarget(of.volume(key, rate, note.damped));
+            part.modulation.retarget(of.modulation(key, rate));
+            let [swell, vibrato] = of.waves();
+            part.swell.set(swell.0, swell.1, rate);
+            part.vibrato.set(vibrato.0, vibrato.1, rate);
+            *read = Some(of);
+        }
+        // The pitch of the last layer, the right sample of a pair, is that of them all.
+        let tone = self
+            .parts
+            .iter()
+            .zip(layers)
+            .zip(&values)
+            .filter_map(|((part, layer), values)| Some((part.as_ref()?, layer, values.as_ref()?)))
+            .next_back()
+            .map(|(part, layer, values)| {
+                let key = layer.forced_key().unwrap_or(note.sources.key);
+                let apart = f64::from(u8::from(key)) - f64::from(u8::from(layer.root_key()));
+                let (from, over) = note.glide;
+                let glided = note.glided as f64;
+                let glide = if glided < over {
+                    from * (1.0 - glided / over)
+                } else {
+                    0.0
+                };
+                let cents = apart * values.get(G::ScaleTuning)
+                    + 100.0 * values.get(G::CoarseTune)
+                    + values.get(G::FineTune)
+                    + layer.correction().get()
+                    + values.get(G::ModEnvToPitch) * part.modulation.level().get()
+                    + values.get(G::ModLfoToPitch) * part.swell.value()
+                    + values.get(G::VibLfoToPitch) * part.vibrato.value()
+                    + pitch.get()
+                    + note.offset.get()
+                    + glide;
+                ReadRate::clamped(ratio(cents) * layer.sample_rate().get() / rate.get())
+            });
+        let fresh = core::mem::replace(&mut self.fresh, false);
+        for (part, values) in self.parts.iter_mut().zip(&values) {
+            let (Some(part), Some(values)) = (part, values) else {
+                continue;
+            };
+            if let Some(tone) = tone {
+                part.speed = tone;
+            }
+            let envelope = part.modulation.level().get();
+            let swell = part.swell.value();
+
+            let cutoff = values.get(G::InitialFilterFc)
+                + values.get(G::ModEnvToFilterFc) * envelope
+                + values.get(G::ModLfoToFilterFc) * swell;
+            let resonance = values.get(G::InitialFilterQ);
+            part.bypass = cutoff >= 13_500.0 && resonance <= 0.0;
+            if let Some(filter) = low_pass(cutoff, resonance, rate) {
+                part.filter = filter;
+            }
+
+            part.gain = amplitude(values.level(swell)) * mix.gain.get();
+            let pan = Pan::clamped(values.get(G::Pan) / 500.0 + mix.pan.get());
+            let (left, right): (f64, f64) = pan_gains(pan, PanLaw::Linear);
+            let (left, right) = (part.gain * left, part.gain * right);
+            let send = |given: Option<Normalized>, generator| {
+                given.map_or(values.get(generator) / 1000.0, |given| given.get())
+            };
+            let reverb = send(mix.reverb, G::ReverbEffectsSend);
+            let chorus = send(mix.chorus, G::ChorusEffectsSend);
+            let target = [
+                left,
+                right,
+                left * reverb,
+                right * reverb,
+                left * chorus,
+                right * chorus,
+            ];
+            if fresh {
+                part.gains = target;
+            }
+            for ((step, target), gain) in part.steps.iter_mut().zip(target).zip(part.gains) {
+                *step = (target - gain) / PERIOD as f64;
+            }
+        }
+    }
+}
+
+impl Part {
+    /// Reads the next `out.len()` frames of the sample, `false` if `points` are not the sample's.
+    fn read<F: Float, S: SamplePoint<F>>(&mut self, points: &[S], out: &mut [F]) -> bool {
+        let still = [F::default(); PERIOD];
+        let modulation = Modulation {
+            law: Offset::Linear,
+            frames: &still[..out.len()],
+        };
+        self.reader
+            .read(
+                Planes::mono(points),
+                Interpolation::CubicHermite,
+                self.speed,
+                modulation,
+                &mut PlanesMut::mono(out),
+            )
+            .is_ok()
+    }
+}
+
+/// The low-pass of §9.1.3 at `cutoff` cents with `resonance` centibels.
+fn low_pass(cutoff: f64, resonance: f64, rate: SampleRate) -> Option<SvfCoefficients<f64>> {
+    // A second-order low-pass of gain 1 at DC peaks at `q / sqrt(1 - 1 / (4 q^2))`.
+    let peak = amplitude(resonance.max(0.0));
+    let square = peak * peak;
+    let q = <f64 as tutti_units::Real>::sqrt(
+        (square + peak * <f64 as tutti_units::Real>::sqrt((square - 1.0).max(0.0))) / 2.0,
+    );
+    let parts = SvfParts {
+        g: prewarp_clamped(Hz::new(hertz(cutoff)), rate),
+        k: 1.0 / q,
+        m0: 0.0,
+        m1: 0.0,
+        m2: 1.0,
+    };
+    Svf::<f64>::from_parts(parts)
+        .ok()
+        .map(SvfCoefficients::from)
+}

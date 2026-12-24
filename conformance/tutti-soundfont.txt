@@ -18,8 +18,8 @@ sf2/9.4#5 | synth | required | §7.3, §7.7 | covered | a zone that states no ra
 sf2/6.2#10 | synth | required | §6.2 | covered | when sm24 counts the sample is played from 24-bit points |
 sf2/7.10#20 | synth | required | §5.4, §7.10, §10.3 | covered | a sample with no data here, in ROM or of an unknown type, makes no sound |
 sf2/7.10#21 | synth | required | §7.10 | covered | a left and a right sample that link to each other under one preset zone sound together as one unit |
-sf2/7.10#22 | synth | required | §7.10 | missing | the two halves of a pair play in step at the pitch the right sample's generators give |
-sf2/7.10#23 | synth | required | §7.10 | missing | the pitch correction of the sample header is applied on playback |
+sf2/7.10#22 | synth | required | §7.10 | covered | the two halves of a pair play in step at the pitch the right sample's generators give |
+sf2/7.10#23 | synth | required | §7.10 | covered | the pitch correction of the sample header is applied on playback |
 sf2/7.10#24 | synth |  | §7.10 | informative | hardware may refuse a sample shorter than the minimum lengths | §7.10: "may optionally not be played"; we play it
 sf2/8.1#20 | synth | required | §8.1.2 gen 0-4, 12, 45, 50 | covered | the address offsets move the sample's start, end and loop points, fine plus 32768 times coarse |
 sf2/8.1#21 | synth | required | §8.1.2 gen 54 | covered | sampleModes 0 and 2 do not loop, 1 loops, 3 loops while the key is down |
@@ -28,9 +28,9 @@ sf2/10.4#10 | synth | required | §10.4 | covered | a loop that does not lie wit
 sf2/10.5#10 | synth | required | §10.5 | covered | an address offset past the sample takes the nearest point there is |
 
 # Note substitution and exclusive class
-sf2/8.1#23 | synth | required | §8.1.2 gen 46, 47 | missing | keynum and velocity replace the note's in every computation |
-sf2/8.1#24 | synth | required | §8.1.2 gen 57 | missing | a note of an exclusive class rapidly ends the preset's other notes of that class |
-sf2/8.1#25 | synth | required | §8.1.2 gen 21, 23, 25-27, 33-35 | missing | a delay, hold or attack of -32768 takes no time |
+sf2/8.1#23 | synth | required | §8.1.2 gen 46, 47 | covered | keynum and velocity replace the note's in every computation |
+sf2/8.1#24 | synth | required | §8.1.2 gen 57 | missing | a note of an exclusive class rapidly ends the preset's other notes of that class | a voice is damped and a region says its class; ending the others is the host\'s
+sf2/8.1#25 | synth | required | §8.1.2 gen 21, 23, 25-27, 33-35 | covered | a delay, hold or attack of -32768 takes no time |
 
 # Modulators
 sf2/8.2#10 | synth | required | §8.2.1 | covered | the source "no controller" has the value 1 |
@@ -68,30 +68,30 @@ sf2/9.6#11 | synth | required | §9.6.3 | covered | the reach of a range wider t
 sf2/9.6#12 | synth | required | §9.6.2 | covered | a parameter that is not real-time is not changed |
 
 # Units
-sf2/9.3#1 | synth | required | §9.3 | missing | timecents are 1200 times the base 2 logarithm of seconds |
-sf2/9.3#2 | synth | required | §9.3 | missing | absolute cents put 440 Hz at 6900 |
-sf2/9.3#3 | synth | required | §9.3 | missing | cents and semitones are hundredths and twelfths of an octave ratio |
-sf2/9.3#4 | synth | required | §9.3 | missing | a centibel is a 200th of a decade of amplitude |
-sf2/9.3#5 | synth | required | §9.3 | missing | percentages are in tenths, and a gain stays from none to full |
+sf2/9.3#1 | synth | required | §9.3 | covered | timecents are 1200 times the base 2 logarithm of seconds |
+sf2/9.3#2 | synth | required | §9.3 | covered | absolute cents put 440 Hz at 6900 |
+sf2/9.3#3 | synth | required | §9.3 | covered | cents and semitones are hundredths and twelfths of an octave ratio |
+sf2/9.3#4 | synth | required | §9.3 | covered | a centibel is a 200th of a decade of amplitude |
+sf2/9.3#5 | synth | required | §9.3 | covered | percentages are in tenths, and a gain stays from none to full |
 
 # The voice
-sf2/9.1.1#1 | synth | required | §9.1.1, §8.1.2 gen 51, 52, 56 | missing | pitch follows the sample rate, root key, key, scale tuning and the coarse and fine tunings |
-sf2/6.3#10 | synth | required | §6.3 | missing | a loop plays the start point after the point before the end point |
-sf2/9.1.2#1 | synth | required | §9.1.2 | missing | a loop until release goes on to the end of the sample once the key is released |
-sf2/9.1.3#1 | synth | required | §8.1.2 gen 8, §9.1.3 | missing | the filter is a second-order low-pass at the cutoff |
-sf2/9.1.3#2 | synth | required | §8.1.2 gen 9, §9.1.3 | missing | the resonance is the peak above the gain at DC, which is lowered by half of it |
-sf2/9.1.3#3 | synth | required | §8.1.2 gen 8, 9 | missing | with no resonance and a cutoff of 20 kHz or more the filter passes the signal unchanged |
-sf2/9.1.4#1 | synth | required | §8.1.2 gen 48, §9.1.4 | missing | the final gain is the volume envelope under the initial attenuation, in decibels |
-sf2/9.1.5#1 | synth | required | §8.1.2 gen 17 | missing | pan splits the dry signal linearly, all left at -500 and all right at 500 |
-sf2/9.1.5#2 | synth | required | §8.1.2 gen 15, 16, §9.1.5 | missing | the sends take that share of the output, and leave the dry signal as it is |
-sf2/9.1.6#1 | synth | required | §8.1.2 gen 21-24, §9.1.6 | missing | each LFO rests at zero through its delay, then is a triangle that rises first |
-sf2/9.1.6#2 | synth | required | §8.1.2 gen 5, 6, 10, 13 | missing | the LFOs move pitch, cutoff and volume by their depths |
-sf2/9.1.7#1 | synth | required | §8.1.2 gen 25-27, 33-35, §9.1.7 | missing | each envelope is silent for its delay, rises over its attack and stays at its peak for its hold |
-sf2/9.1.7#2 | synth | required | §8.1.2 gen 34 | missing | the volume envelope's attack is linear in amplitude |
-sf2/9.1.7#3 | synth | required | §8.1.2 gen 26, §9.1.7 | missing | the modulation envelope's attack is convex |
-sf2/9.1.7#4 | synth | required | §8.1.2 gen 36-38 | missing | the volume envelope falls at a constant rate in decibels, 100 of them in the decay or release time, to its sustain or to silence |
-sf2/9.1.7#5 | synth | required | §8.1.2 gen 28-30 | missing | the modulation envelope falls linearly, its whole range in the decay or release time |
-sf2/9.1.7#6 | synth | required | §8.1.2 gen 31, 32, 39, 40 | missing | hold and decay shorten by their key scaling in timecents a key above 60 |
-sf2/9.1.7#7 | synth | required | §8.1.2 gen 7, 11 | missing | the modulation envelope moves pitch and cutoff by its depths |
-sf2/9.5#20 | synth | required | §9.5.1, §9.6 | missing | a change of a controller or parameter reaches a note that is sounding |
+sf2/9.1.1#1 | synth | required | §9.1.1, §8.1.2 gen 51, 52, 56 | covered | pitch follows the sample rate, root key, key, scale tuning and the coarse and fine tunings |
+sf2/6.3#10 | synth | required | §6.3 | covered | a loop plays the start point after the point before the end point |
+sf2/9.1.2#1 | synth | required | §9.1.2 | covered | a loop until release goes on to the end of the sample once the key is released |
+sf2/9.1.3#1 | synth | required | §8.1.2 gen 8, §9.1.3 | covered | the filter is a second-order low-pass at the cutoff |
+sf2/9.1.3#2 | synth | required | §8.1.2 gen 9, §9.1.3 | covered | the resonance is the peak above the gain at DC, which is lowered by half of it |
+sf2/9.1.3#3 | synth | required | §8.1.2 gen 8, 9 | covered | with no resonance and a cutoff of 20 kHz or more the filter passes the signal unchanged |
+sf2/9.1.4#1 | synth | required | §8.1.2 gen 48, §9.1.4 | covered | the final gain is the volume envelope under the initial attenuation, in decibels |
+sf2/9.1.5#1 | synth | required | §8.1.2 gen 17 | covered | pan splits the dry signal linearly, all left at -500 and all right at 500 |
+sf2/9.1.5#2 | synth | required | §8.1.2 gen 15, 16, §9.1.5 | covered | the sends take that share of the output, and leave the dry signal as it is |
+sf2/9.1.6#1 | synth | required | §8.1.2 gen 21-24, §9.1.6 | covered | each LFO rests at zero through its delay, then is a triangle that rises first |
+sf2/9.1.6#2 | synth | required | §8.1.2 gen 5, 6, 10, 13 | covered | the LFOs move pitch, cutoff and volume by their depths |
+sf2/9.1.7#1 | synth | required | §8.1.2 gen 25-27, 33-35, §9.1.7 | covered | each envelope is silent for its delay, rises over its attack and stays at its peak for its hold |
+sf2/9.1.7#2 | synth | required | §8.1.2 gen 34 | covered | the volume envelope's attack is linear in amplitude |
+sf2/9.1.7#3 | synth | required | §8.1.2 gen 26, §9.1.7 | covered | the modulation envelope's attack is convex |
+sf2/9.1.7#4 | synth | required | §8.1.2 gen 36-38 | covered | the volume envelope falls at a constant rate in decibels, 100 of them in the decay or release time, to its sustain or to silence |
+sf2/9.1.7#5 | synth | required | §8.1.2 gen 28-30 | covered | the modulation envelope falls linearly, its whole range in the decay or release time |
+sf2/9.1.7#6 | synth | required | §8.1.2 gen 31, 32, 39, 40 | covered | hold and decay shorten by their key scaling in timecents a key above 60 |
+sf2/9.1.7#7 | synth | required | §8.1.2 gen 7, 11 | covered | the modulation envelope moves pitch and cutoff by its depths |
+sf2/9.5#20 | synth | required | §9.5.1, §9.6 | covered | a change of a controller or parameter reaches a note that is sounding |
 sf2/9.7#1 | synth |  | §9.7 | informative | a renderer may approximate where the model cannot be met exactly | §9.7: "a best practical reproduction is all that is expected"

@@ -18,13 +18,18 @@ workspace = true
 thiserror = { workspace = true }
 tutti-buffers = { workspace = true }
 tutti-dsp-interpolation = { workspace = true }
+tutti-dsp-oscillator = { workspace = true }
 tutti-dsp-sample = { workspace = true }
+tutti-dsp-section = { workspace = true }
+tutti-dsp-spatial = { workspace = true }
+tutti-dsp-synthesis = { workspace = true }
 tutti-midi1 = { workspace = true }
 tutti-soundfont-file = { workspace = true }
 tutti-ump = { workspace = true }
 tutti-units = { workspace = true }
 
 [dev-dependencies]
+assert_no_alloc = { workspace = true }
 tutti-soundfont-file-testing = { workspace = true }
 
 [package.metadata.docs.rs]

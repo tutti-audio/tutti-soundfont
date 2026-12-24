@@ -2,6 +2,10 @@
 //! samples pair. Each expected figure is read off the specification's rules.
 
 mod modulators;
+mod voice;
+
+#[global_allocator]
+static ALLOCATOR: assert_no_alloc::AllocDisabler = assert_no_alloc::AllocDisabler;
 
 use tutti_dsp_sample::LoopMode;
 use tutti_midi1::U7;

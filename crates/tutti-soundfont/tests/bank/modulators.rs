@@ -29,12 +29,12 @@ const LINK_SOURCE: u16 = 127;
 const TO_LINK: u16 = 0x8000;
 const ABSOLUTE: u16 = 2;
 
-fn u7(value: u8) -> U7 {
+pub(crate) fn u7(value: u8) -> U7 {
     U7::new(value).unwrap()
 }
 
 /// A channel on which no default modulator gives anything but the velocity's.
-fn channel() -> ControllerState {
+pub(crate) fn channel() -> ControllerState {
     let mut channel = ControllerState::new(InitialValues {
         volume: u7(100),
         pan: u7(64),
@@ -50,7 +50,7 @@ fn channel() -> ControllerState {
     channel
 }
 
-fn send(channel: &mut ControllerState, number: u8, value: u8) {
+pub(crate) fn send(channel: &mut ControllerState, number: u8, value: u8) {
     channel.control_midi1(ControllerNumber::new(number).unwrap(), u7(value));
 }
 

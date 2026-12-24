@@ -14,12 +14,18 @@
 //! clamped to the generator's range (§10.5). The tenth default modulator, pitch wheel to pitch
 //! (§8.4.10), is the host's: it gives the channel's pitch, tuning and wheel together.
 //!
+//! # The voice
+//!
+//! A [`Voice`] sounds one region for one [`Strike`]: a host starts it, releases it and has it
+//! [add its frames](Voice::render) to a dry signal and two effect sends.
+//!
 //! # Readings of the specification
+//!
 //!
 //! Where the text is unclear or disagrees with itself, the item concerned states the reading and
 //! cites the section: [`Layer::layout`] (where a sample ends and when it loops),
 //! [`Layer::is_instant`] (the time -32768), [`Layer::value`] (how a source maps, the default
-//! modulators' slips, links, and the NRPN reach) and [`Bank::new`] (which modulators are
+//! modulators' slips, links, and the NRPN reach), [`Voice`] (how it plays) and [`Bank::new`] (which modulators are
 //! identical).
 
 #![cfg_attr(not(test), no_std)]
@@ -34,8 +40,10 @@ mod layer;
 mod modulator;
 mod pool;
 mod resolve;
+mod voice;
 
 pub use bank::{Bank, BankError, PresetBank, PresetId, PresetInfo, Region, RegionId};
 pub use channel::ChannelInputs;
 pub use layer::{Layer, NoteSources};
 pub use pool::SamplePoints;
+pub use voice::{Glide, Mix, Outputs, Strike, Voice, VoiceSettings};
