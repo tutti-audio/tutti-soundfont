@@ -286,21 +286,28 @@ fn a_compressed_sample_a_bank_cannot_hold_is_left_out() {
 #[test]
 fn the_bytes_of_a_read_bank_are_kept_once() {
     let tone = stream(200);
-    let padded = [&tone[..], &[0; 100]].concat();
-    let samples = ["a", "b", "c", "d"];
-    let samples = samples
-        .into_iter()
-        .enumerate()
-        .map(|(at, name)| named(testing::Sample::compressed(0, tone.len() + 25 * at), name));
-    let (bank, changes) = convert(&file(padded, samples.collect()));
+    let smpl = [&tone[..], &tone, &[0; 50]].concat();
+    let whole = smpl.len();
+    let one = tone.len();
+    // The second stream alone, inside the range of the first, and ranges that reach into the
+    // padding.
+    let ranges = [
+        ("both", 0, 2 * one),
+        ("second", one, one),
+        ("again", one, one),
+        ("padded", one, whole - one),
+    ];
+    let samples =
+        ranges.map(|(name, first, size)| named(testing::Sample::compressed(first, size), name));
+    let (bank, changes) = convert(&file(smpl, samples.to_vec()));
     assert_eq!(changes, []);
-    assert_eq!(bank.stored_stream_bytes(), tone.len() + 75);
+    assert_eq!(bank.stored_stream_bytes(), whole);
     assert_eq!(bank.stored_points(), 0);
-    for (at, (_, sample)) in bank.samples().enumerate() {
+    for ((_, sample), (_, _, size)) in bank.samples().zip(ranges) {
         let Content::Stream(kept) = &sample.content else {
             panic!("a stream");
         };
-        assert_eq!(kept.bytes().len(), tone.len() + 25 * at);
+        assert_eq!(kept.bytes().len(), size);
     }
 }
 
