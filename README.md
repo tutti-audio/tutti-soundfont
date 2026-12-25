@@ -47,6 +47,16 @@ the `missing` rows are the work list.
 
 Rust 1.100, the toolchain `rust-toolchain.toml` pins. Raising it is a minor release.
 
+## Open points
+
+- On a damaged SF3 sample stream the two crates differ. Where a page has a wrong checksum or
+  sequence number, or a stream has no last page before the first page of the next one,
+  `tutti-soundfont-file` still counts a decoded length and `tutti-soundfont` refuses the stream.
+  In the last case the length counted is that of the later stream alone. `tutti-soundfont-file`
+  also takes the first page of a chain without checking its checksum. Closing this needs a way to
+  read the streams of a file and their lengths without parsing the codec headers, which
+  `tutti-vorbis` does not offer.
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
