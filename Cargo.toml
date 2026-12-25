@@ -42,21 +42,21 @@ tutti-vorbis = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev
 # `I24`, the 24-bit sample point.
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "5ba5af1729552df9b686dbcba6433aa4e1d9e856", version = "0.1.0", default-features = false }
 # `U7` and `NoteNumber`.
-tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "f3aa1ebd909aaf8bb78cc4bd3afa1d963e09b911", version = "0.1.0", default-features = false }
+tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "bd9357ec6dc514013afce02189f7221216a68f29", version = "0.1.0", default-features = false }
 # `no_std`: the `Error` derive of the error types, with core's `Error`.
 thiserror = { version = "2", default-features = false }
 # `ControllerState`, a channel's controllers, and SoundFont's NRPN values.
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "f3aa1ebd909aaf8bb78cc4bd3afa1d963e09b911", version = "0.1.0", default-features = false }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "bd9357ec6dc514013afce02189f7221216a68f29", version = "0.1.0", default-features = false }
 # The concave and convex curves.
-tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "3c0d8279956b57ca170bbe9281339b2736c5b043", version = "0.1.0" }
+tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "626356ce0209eb01f5d4990bffe869b0281b09df", version = "0.1.0" }
 # The allocation gate of the voice's tests.
 assert_no_alloc = { version = "1.1.2", default-features = false }
 # The LFOs, filter, pan and envelopes of a voice.
-tutti-dsp-oscillator = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "3c0d8279956b57ca170bbe9281339b2736c5b043", version = "0.1.0" }
-tutti-dsp-section = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "3c0d8279956b57ca170bbe9281339b2736c5b043", version = "0.1.0" }
-tutti-dsp-spatial = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "3c0d8279956b57ca170bbe9281339b2736c5b043", version = "0.1.0" }
-tutti-dsp-synthesis = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "3c0d8279956b57ca170bbe9281339b2736c5b043", version = "0.1.0" }
+tutti-dsp-oscillator = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "626356ce0209eb01f5d4990bffe869b0281b09df", version = "0.1.0" }
+tutti-dsp-section = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "626356ce0209eb01f5d4990bffe869b0281b09df", version = "0.1.0" }
+tutti-dsp-spatial = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "626356ce0209eb01f5d4990bffe869b0281b09df", version = "0.1.0" }
+tutti-dsp-synthesis = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "626356ce0209eb01f5d4990bffe869b0281b09df", version = "0.1.0" }
 # The sample layout and reader of a voice.
-tutti-dsp-sample = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "3c0d8279956b57ca170bbe9281339b2736c5b043", version = "0.1.0" }
+tutti-dsp-sample = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "626356ce0209eb01f5d4990bffe869b0281b09df", version = "0.1.0" }
 tutti-soundfont-file = { path = "crates/tutti-soundfont-file", version = "0.1.0" }
 tutti-soundfont-file-testing = { path = "testing" }
