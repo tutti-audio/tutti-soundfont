@@ -107,4 +107,5 @@ sf3/decode#5 | synth | required | wiki sfSampleType | covered | a compressed sam
 sf3/decode#6 | synth | required | wiki sfSampleType | covered | a sample whose encoding is unknown, unsupported or broken is invalid |
 sf3/decode#7 | synth | permitted | wiki sfSampleType | covered | every instrument and preset that uses an invalid sample is rejected | encouraged by the wiki, and followed
 sf3/decode#8 | synth | permitted | polyphone | covered | pad bytes after a stream, inside its byte range, do not disturb decoding | Polyphone pads each stream to a multiple of four bytes
+sf3/decode#9 | synth | required | RFC 3533 §4, Vorbis I §A.1.1 | covered | a sample whose bytes are chained streams decodes every one of them, in order | one of another sample rate or channel count makes the sample invalid: a sample has one
 

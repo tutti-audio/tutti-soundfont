@@ -266,8 +266,15 @@ fn pcm(sf2: &Sf2<'_>, span: PcmSpan) -> Result<Kept, SampleFault> {
 /// The bytes, length and loop of a header of a compressed sample.
 fn stream(sf2: &Sf2<'_>, span: CompressedSpan) -> Result<Kept, SampleFault> {
     let bytes = sf2.sample_data().stream(span).ok_or(SampleFault::Bounds)?;
-    if ogg::vorbis_channels(bytes).ok_or(SampleFault::Stream)? != 1 {
-        return Err(SampleFault::Channels);
+    let mut rate = None;
+    for link in ogg::Chain::new(bytes) {
+        let link = link.ok_or(SampleFault::Stream)?;
+        if link.channels != 1 {
+            return Err(SampleFault::Channels);
+        }
+        if *rate.get_or_insert(link.rate) != link.rate {
+            return Err(SampleFault::PartRate);
+        }
     }
     let frames = ogg::vorbis_frames(bytes).ok_or(SampleFault::Stream)?;
     let length = u32::try_from(frames).map_err(|_| SampleFault::Long)?;

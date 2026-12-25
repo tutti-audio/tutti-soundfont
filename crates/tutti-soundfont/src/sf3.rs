@@ -3,8 +3,10 @@
 use crate::pool::{GUARD, Pool, Stored};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
+use tutti_buffers::InterleavedMut;
 use tutti_soundfont_file::{CompressedSpan, PcmSpan, SampleData, SampleSource, Sf2};
-use tutti_vorbis::DecodeError;
+use tutti_units::SampleRate;
+use tutti_vorbis::{DecodeError, Decoder, SliceReader};
 
 /// A compressed sample that cannot play, from
 /// [`Bank::unusable_samples`](crate::Bank::unusable_samples).
@@ -25,22 +27,62 @@ pub enum SampleFault {
     /// The header's byte range is empty or outside the sample data.
     #[error("its byte range is empty or outside the sample data")]
     NoStream,
-    /// The bytes are not an Ogg Vorbis stream that decodes to its end.
+    /// The bytes are not Ogg Vorbis streams that decode to their end.
     #[error("its stream cannot be decoded")]
     Decode(#[source] DecodeError),
     /// The stream is not mono.
     #[error("its stream has {0} channels, and a sample has one")]
     Channels(usize),
+    /// A later stream of the chain has another sample rate than the first, and a sample has one.
+    #[error("a later stream of it is at {} Hz, after {} Hz", later.get(), first.get())]
+    PartRate {
+        /// The rate of the first stream.
+        first: SampleRate,
+        /// The rate of the later one.
+        later: SampleRate,
+    },
 }
 
-/// The values of the mono stream of the sample at `span`.
+/// The frames to decode at a time.
+const BLOCK: usize = 4096;
+
+/// The values of the sample at `span`: those of its mono stream, and of each stream chained
+/// after it (RFC 3533 §4, Vorbis I §A.1.1), one after the other.
 fn decode(data: SampleData<'_>, span: CompressedSpan) -> Result<Vec<f32>, SampleFault> {
     let stream = data.stream(span).ok_or(SampleFault::NoStream)?;
-    let audio = tutti_vorbis::decode(stream).map_err(SampleFault::Decode)?;
-    let channels = audio.channels().count();
-    match audio.as_planes().get_plane(0) {
-        Some(values) if channels == 1 => Ok(values.to_vec()),
-        _ => Err(SampleFault::Channels(channels)),
+    let mut decoder = Decoder::new(SliceReader::new(stream)).map_err(SampleFault::Decode)?;
+    let rate = decoder.spec().rate;
+    let mut values = Vec::new();
+    loop {
+        let spec = decoder.spec();
+        let channels = spec.channels.channels().count();
+        if channels != 1 {
+            return Err(SampleFault::Channels(channels));
+        }
+        if spec.rate != rate {
+            return Err(SampleFault::PartRate {
+                first: rate,
+                later: spec.rate,
+            });
+        }
+        loop {
+            let at = values.len();
+            let position = decoder.position().get();
+            values.resize(at + BLOCK, 0.0);
+            let result = decoder.decode(InterleavedMut::mono(&mut values[at..]));
+            // A part that ends within the block leaves frames in it beside the error.
+            let frames = (decoder.position().get() - position) as usize;
+            values.truncate(at + frames);
+            match result {
+                Ok(_) if frames == 0 => return Ok(values),
+                Ok(_) => {}
+                Err(DecodeError::PartEnd) => break,
+                Err(error) => return Err(SampleFault::Decode(error)),
+            }
+        }
+        if !decoder.next_part().map_err(SampleFault::Decode)? {
+            return Ok(values);
+        }
     }
 }
 

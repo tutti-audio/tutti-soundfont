@@ -47,6 +47,9 @@ pub enum SampleFault {
     /// A compressed sample of other than one channel.
     #[error("the compressed sample is not mono")]
     Channels,
+    /// A compressed sample of chained streams, a later one at another sample rate than the first.
+    #[error("the compressed sample's chained streams differ in sample rate")]
+    PartRate,
     /// A sample type the specification does not define.
     #[error("the sample's type is undefined")]
     UndefinedType,

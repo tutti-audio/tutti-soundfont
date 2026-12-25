@@ -13,6 +13,10 @@
 //! default, decodes them when the [`Bank`] is made; without it such a bank is refused with
 //! [`BankError::CompressedSample`].
 //!
+//! Streams chained in the bytes of one sample (RFC 3533 §4) are all decoded, one after the other.
+//! A later stream that is not mono, or at another rate than the first, makes the sample
+//! unusable ([`SampleFault`]).
+//!
 //! # Modulators
 //!
 //! [`Layer::value`] is a generator's value for one note: the amounts of the zones, the

@@ -275,6 +275,49 @@ fn a_compressed_sample_a_bank_cannot_hold_is_left_out() {
     }
 }
 
+/// The first page of a mono Vorbis stream that states `rate`, and its last one at `frames`.
+fn stream_at(rate: u32, frames: i64) -> Vec<u8> {
+    let identification = [&b"\x01vorbis\0\0\0\0\x01"[..], &rate.to_le_bytes()].concat();
+    [page(2, 0, &identification), page(4, frames, &[0; 7])].concat()
+}
+
+/// The length of chained streams is the sum of theirs, which a loop may reach into.
+#[test]
+fn a_chain_of_compressed_streams_has_the_length_of_all_of_them() {
+    let smpl = [stream_at(8000, 100), stream_at(8000, 200)].concat();
+    let mut header = testing::Sample::compressed(0, smpl.len());
+    header.points[2] = 50;
+    header.points[3] = 250;
+    let (bank, changes) = convert(&file(smpl, vec![header]));
+    assert_eq!(changes, []);
+    assert_eq!(bank.samples().count(), 1);
+}
+
+#[test]
+fn a_chain_a_bank_cannot_hold_is_left_out() {
+    let mut two = stream(200);
+    two[CHANNELS] = 2;
+    let cut = stream(200);
+    let cases = [
+        (
+            [stream_at(8000, 200), stream_at(16_000, 200)].concat(),
+            SampleFault::PartRate,
+        ),
+        ([stream(200), two].concat(), SampleFault::Channels),
+        (
+            [&stream(200)[..], &cut[..cut.len() - 1]].concat(),
+            SampleFault::Stream,
+        ),
+    ];
+    for (smpl, fault) in cases {
+        let header = testing::Sample::compressed(0, smpl.len());
+        let (bank, changes) = convert(&file(smpl, vec![header]));
+        let expected = Change::Sample { sample: 0, fault };
+        assert!(changes.contains(&expected), "{fault:?}: {changes:?}");
+        assert_eq!(bank.samples().count(), 0, "{fault:?}");
+    }
+}
+
 #[test]
 fn a_compressed_sample_under_a_minimum_is_kept() {
     let sized = |smpl: &[u8], loop_end| {

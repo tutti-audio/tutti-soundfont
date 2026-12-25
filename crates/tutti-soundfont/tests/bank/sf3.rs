@@ -4,13 +4,14 @@
 //! channels.
 
 use super::{MODES, layer, load, sounding};
-use tutti_buffers::{I24, Sample as _};
+use tutti_buffers::{AudioBuf, I24, Sample as _};
 use tutti_dsp_sample::LoopMode;
 use tutti_soundfont::{Bank, SampleFault, SamplePoints};
 use tutti_soundfont_file_testing::{
     Bank as File, Instrument, Preset, Sample, Zone, amount, sample, stream, version, zone,
 };
-use tutti_units::Samples;
+use tutti_units::{SampleRate, Samples};
+use tutti_vorbis::Quality;
 
 const MONO: &[u8] = include_bytes!("../data/mono.ogg");
 const MONO2: &[u8] = include_bytes!("../data/mono2.ogg");
@@ -223,6 +224,78 @@ fn zero_bytes_after_a_stream_in_its_range_are_ignored() {
     let bank = load(&bank_of(&[&padded, MONO2]));
     assert!(bank.unusable_samples().is_empty());
     assert_eq!(points(&bank, 0).len(), 200 + GUARD);
+}
+
+/// Streams chained in the range of one sample (RFC 3533 §4) are that sample: each is decoded,
+/// one after the other.
+///
+/// Spec: sf3/decode#9
+#[test]
+fn a_chain_of_streams_is_one_sample() {
+    let chain = [MONO, MONO2].concat();
+    let bank = load(&bank_of(&[&chain, MONO, MONO2]));
+    assert!(bank.unusable_samples().is_empty());
+    let whole = points(&bank, 0);
+    assert_eq!(whole.len(), 200 + 300 + GUARD);
+    assert_eq!(&whole[..200], &points(&bank, 1)[..200]);
+    assert_eq!(&whole[200..500], &points(&bank, 2)[..300]);
+}
+
+/// [`MONO2`] with a first page that is sound Ogg and states a Vorbis version there is none of
+/// (Vorbis I §4.2.2), its checksum made to match again (RFC 3533 §6).
+fn unknown_version() -> Vec<u8> {
+    let mut stream = MONO2.to_vec();
+    // The header of the page, its one segment size, then `\x01vorbis` and the version.
+    let page = 27 + 1 + usize::from(stream[27]);
+    stream[27 + 1 + 7] = 1;
+    stream[22..26].fill(0);
+    let checksum = stream[..page].iter().fold(0_u32, |crc, &byte| {
+        (0..8).fold(crc ^ (u32::from(byte) << 24), |crc, _| {
+            (crc << 1) ^ (0x04C1_1DB7 * (crc >> 31))
+        })
+    });
+    stream[22..26].copy_from_slice(&checksum.to_le_bytes());
+    stream
+}
+
+/// A later stream of a chain that is at another rate, has two channels, is cut off or has a
+/// damaged header makes the sample unusable: none of it is dropped to keep the rest.
+///
+/// Spec: sf3/decode#9
+#[test]
+fn a_chain_whose_later_stream_cannot_follow_is_listed() {
+    let rate = SampleRate::new(16_000.0).unwrap();
+    let audio = AudioBuf::from_mono(rate, &[0.0_f32; 400]);
+    let faster = tutti_vorbis::encode(&audio, Quality::new(0.5).unwrap()).unwrap();
+    let other_rate = [MONO, &faster].concat();
+    let two_channels = [MONO, STEREO].concat();
+    let cut = [MONO, &MONO2[..MONO2.len() - 10]].concat();
+    let mut damaged = [MONO, MONO2].concat();
+    // In the identification header of the later stream.
+    damaged[MONO.len() + 40] ^= 1;
+    let refused = [MONO, &unknown_version()].concat();
+    let bank = load(&bank_of(&[
+        &other_rate,
+        &two_channels,
+        &cut,
+        &damaged,
+        &refused,
+    ]));
+
+    let fault = |n: usize| &bank.unusable_samples()[n].fault;
+    assert_eq!(bank.unusable_samples().len(), 5);
+    assert!(
+        matches!(
+            fault(0),
+            SampleFault::PartRate { first, later } if first.get() == 8000.0 && later.get() == 16_000.0
+        ),
+        "{}",
+        fault(0)
+    );
+    assert!(matches!(fault(1), SampleFault::Channels(2)), "{}", fault(1));
+    for n in 2..5 {
+        assert!(matches!(fault(n), SampleFault::Decode(_)), "{}", fault(n));
+    }
 }
 
 /// Two headers over the same bytes play the same decoded points.
