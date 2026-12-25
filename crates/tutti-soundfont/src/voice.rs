@@ -39,7 +39,7 @@ const CONVEX_ATTACK: Law = Law::Logarithmic(Decades::new(96.0 / 20.0).unwrap());
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VoiceSettings {
     /// The rate of the frames it renders.
-    pub rate: SampleRate,
+    pub sample_rate: SampleRate,
 }
 
 /// A pitch that a note arrives from.
@@ -379,7 +379,7 @@ impl Voice {
     #[must_use]
     pub fn new(settings: VoiceSettings) -> Self {
         Self {
-            rate: settings.rate,
+            rate: settings.sample_rate,
             note: None,
             parts: [None, None],
             frame: 0,

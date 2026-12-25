@@ -166,7 +166,7 @@ pub struct SampleHeader {
     /// illegal or impractical one. It names 400 to 50,000 Hz as what some hardware can
     /// reproduce. Every other rate is practical in software and is kept, and 0 takes the low end
     /// of that span.
-    pub rate: SampleRate,
+    pub sample_rate: SampleRate,
     /// The key the sample sounds at its own pitch. 255 (unpitched) and 128 to 254 (illegal)
     /// read as 60.
     pub original_key: NoteNumber,
@@ -291,7 +291,7 @@ pub(crate) fn read(
         out.push(SampleHeader {
             name: Name::from_field(sample.name),
             source,
-            rate: SampleRate::from_hz(rate).unwrap_or(SampleRate::DEFAULT),
+            sample_rate: SampleRate::from_hz(rate).unwrap_or(SampleRate::DEFAULT),
             original_key: key,
             unpitched: sample.original_key == UNPITCHED,
             correction: Cents::new(f64::from(sample.correction)),

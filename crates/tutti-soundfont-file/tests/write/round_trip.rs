@@ -241,7 +241,7 @@ impl Random {
         Sample {
             name: self.name(),
             content,
-            rate: SampleHz::new(1 + self.below(200_000) as u32).expect("a rate"),
+            sample_rate: SampleHz::new(1 + self.below(200_000) as u32).expect("a rate"),
             original_key: self.maybe(Self::key),
             correction: self.next() as i8,
         }

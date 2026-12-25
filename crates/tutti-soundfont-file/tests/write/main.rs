@@ -34,7 +34,7 @@ fn holding(content: Content) -> Sample {
     Sample {
         name: name("sample"),
         content,
-        rate: SampleHz::new(44_100).expect("a rate"),
+        sample_rate: SampleHz::new(44_100).expect("a rate"),
         original_key: None,
         correction: 0,
     }
