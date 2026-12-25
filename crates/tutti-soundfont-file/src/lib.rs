@@ -78,7 +78,7 @@
 //! and cites the section: [`KeyRange`] (the order of a range's two bytes), [`Curve`]
 //! (which source types exist), [`Ignored::UnlinkedSource`] (a slip in §7.4),
 //! [`PresetZone`] (which zone is global), [`Info::engine`], [`SampleData`] and
-//! [`SampleHeader::rate`].
+//! [`SampleHeader::sample_rate`].
 //!
 //! # Example
 //!

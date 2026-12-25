@@ -137,7 +137,7 @@ pub(crate) fn linked_to(channel: SampleChannel) -> Option<SampleIndex> {
 /// let sample = bank.push_sample(Sample {
 ///     name: Name::new("saw")?,
 ///     content: Content::Pcm(Pcm::new(points)?),
-///     rate: 44_100.try_into()?,
+///     sample_rate: 44_100.try_into()?,
 ///     original_key: None,
 ///     correction: 0,
 /// })?;
