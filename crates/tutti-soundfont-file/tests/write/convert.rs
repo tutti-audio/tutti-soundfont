@@ -605,7 +605,7 @@ fn a_sample_at_an_impractical_rate_is_kept_listed_and_written_as_it_is() {
         let (bytes, written) = bank.to_vec().expect("written");
         assert_eq!(written, [], "{rate}");
         let sf2 = parse(&bytes).expect("read again");
-        assert_eq!(sf2.samples()[1].rate.get(), f64::from(rate));
+        assert_eq!(sf2.samples()[1].sample_rate.get(), f64::from(rate));
     }
 }
 
@@ -625,7 +625,7 @@ fn a_rate_of_0_is_read_as_400_and_listed() {
         "{changes:?}"
     );
     let (_, second) = bank.samples().nth(1).expect("kept");
-    assert_eq!(second.rate.get(), 400);
+    assert_eq!(second.sample_rate.get(), 400);
 }
 
 #[test]

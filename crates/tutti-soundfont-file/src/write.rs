@@ -395,7 +395,7 @@ fn sample_headers(slots: &[Option<Slot>], rewrites: &Rewrites) -> (Vec<u8>, u64,
         record(
             name.field(),
             span,
-            sample.rate.get(),
+            sample.sample_rate.get(),
             [key, sample.correction.to_le_bytes()[0]],
             [link, kind | flags],
         );

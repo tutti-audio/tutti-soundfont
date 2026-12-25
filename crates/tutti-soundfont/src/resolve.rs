@@ -189,7 +189,7 @@ fn zoned(
         instant,
         view,
         layout,
-        rate: header.rate,
+        rate: header.sample_rate,
         correction: header.correction,
         root_key: set.root_key.flatten().unwrap_or(header.original_key),
         forced_key: set.key.flatten(),

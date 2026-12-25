@@ -68,7 +68,7 @@ fn a_header_states_points_rate_key_and_correction() {
         loop_end: 41,
     };
     assert_eq!(header.source, SampleSource::Pcm(span));
-    assert_eq!(header.rate, SampleRate::from_hz(96_000).unwrap());
+    assert_eq!(header.sample_rate, SampleRate::from_hz(96_000).unwrap());
     assert_eq!(header.original_key, NoteNumber::new(127).unwrap());
     assert_eq!(header.correction, Cents::new(-4.0));
     assert_eq!(sf2.ignored(), []);
@@ -182,9 +182,12 @@ fn a_rate_of_zero_reads_as_400() {
     };
     let (header, what) = one(sample(0));
     assert_eq!(what, Ignored::SampleRate { record: 0 });
-    assert_eq!(header.rate, SampleRate::from_hz(400).unwrap());
+    assert_eq!(header.sample_rate, SampleRate::from_hz(400).unwrap());
     let sf2 = read(&with(&[sample(1)]));
-    assert_eq!(sf2.samples()[0].rate, SampleRate::from_hz(1).unwrap());
+    assert_eq!(
+        sf2.samples()[0].sample_rate,
+        SampleRate::from_hz(1).unwrap()
+    );
 }
 
 /// Spec: sf2/7.10#5

@@ -455,7 +455,7 @@ pub struct Sample {
     /// The points, or where they are.
     pub content: Content,
     /// The rate the points were taken at.
-    pub rate: SampleHz,
+    pub sample_rate: SampleHz,
     /// The key the sample sounds at its own pitch, or `None` for an unpitched sound, written as
     /// 255 (§7.10).
     pub original_key: Option<NoteNumber>,

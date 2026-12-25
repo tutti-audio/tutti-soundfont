@@ -110,7 +110,7 @@ fn strike(bank: &Bank, key: u8) -> Strike {
 
 fn started(bank: &Bank, key: u8, channel: &ControllerState) -> Voice {
     let mut voice = Voice::new(VoiceSettings {
-        rate: SampleRate::HZ_48000,
+        sample_rate: SampleRate::HZ_48000,
     });
     voice.start(bank, strike(bank, key), channel);
     voice
@@ -235,7 +235,7 @@ fn a_glide_arrives_at_a_constant_rate() {
         time: Seconds::new(1.0),
     });
     let mut voice = Voice::new(VoiceSettings {
-        rate: SampleRate::HZ_48000,
+        sample_rate: SampleRate::HZ_48000,
     });
     voice.start(&bank, struck, &channel());
     let dry = render(&mut voice, &bank, 60_000);
@@ -1260,7 +1260,7 @@ fn a_voice_does_not_allocate() {
     let struck = strike(&bank, 67);
     let mut planes = [[0.0_f32; 512]; 6];
     let mut voice = Voice::new(VoiceSettings {
-        rate: SampleRate::HZ_48000,
+        sample_rate: SampleRate::HZ_48000,
     });
     // A vibrato delay that changes before the vibrato starts makes its LFO again.
     let later = |added| Mix {
@@ -1306,7 +1306,7 @@ fn a_region_the_bank_does_not_have_sounds_nothing() {
     let mut struck = strike(&two, 60);
     struck.region = sounding(&two, 60, 127)[1];
     let mut voice = Voice::new(VoiceSettings {
-        rate: SampleRate::HZ_48000,
+        sample_rate: SampleRate::HZ_48000,
     });
     voice.start(&one, struck, &channel());
     assert!(voice.is_ended());

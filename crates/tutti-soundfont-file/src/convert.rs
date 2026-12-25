@@ -301,7 +301,7 @@ fn header(sf2: &Sf2<'_>, header: &SampleHeader, has_rom: bool) -> Result<Header,
     };
     // Both are whole numbers: the header states a 32-bit rate, which the reader has made
     // nonzero, and a signed byte of cents.
-    let rate = SampleHz::new(header.rate.get() as u32).expect("a parsed rate is not 0");
+    let rate = SampleHz::new(header.sample_rate.get() as u32).expect("a parsed rate is not 0");
     Ok(Header {
         name: header.name,
         kept,
@@ -410,7 +410,7 @@ fn samples(sf2: &Sf2<'_>, has_rom: bool, changes: &mut Vec<Change>) -> Vec<Optio
                 sample: Sample {
                     name: header.name,
                     content,
-                    rate: header.rate,
+                    sample_rate: header.rate,
                     original_key: header.original_key,
                     correction: header.correction,
                 },
@@ -451,7 +451,7 @@ const PRACTICAL: core::ops::RangeInclusive<u32> = 400..=50_000;
 /// Lists each sample that breaks a minimum, and each at an impractical rate.
 fn faults(bank: &Bank, changes: &mut Vec<Change>) {
     for (at, sample) in bank.samples() {
-        if !PRACTICAL.contains(&sample.rate.get()) {
+        if !PRACTICAL.contains(&sample.sample_rate.get()) {
             changes.push(Change::ImpracticalRate { sample: at.get() });
         }
         if let Some(fault) = sample.fault() {
