@@ -57,7 +57,7 @@ pub(crate) fn stream<'a>(sf2: &Sf2<'a>, header: &SampleHeader) -> Option<&'a [u8
 pub(crate) fn decode(stream: Option<&[u8]>) -> Result<Vec<f32>, SampleFault> {
     let stream = stream.ok_or(SampleFault::NoStream)?;
     let mut decoder = Decoder::new(SliceReader::new(stream)).map_err(SampleFault::Decode)?;
-    let rate = decoder.spec().rate;
+    let rate = decoder.spec().sample_rate;
     let mut values = Vec::new();
     loop {
         let spec = decoder.spec();
@@ -65,10 +65,10 @@ pub(crate) fn decode(stream: Option<&[u8]>) -> Result<Vec<f32>, SampleFault> {
         if channels != 1 {
             return Err(SampleFault::Channels(channels));
         }
-        if spec.rate != rate {
+        if spec.sample_rate != rate {
             return Err(SampleFault::PartRate {
                 first: rate,
-                later: spec.rate,
+                later: spec.sample_rate,
             });
         }
         loop {
