@@ -11,7 +11,7 @@ use tutti_soundfont::{Bank, Glide, Mix, Outputs, RegionId, Strike, Voice, VoiceS
 use tutti_soundfont_file_testing::{Generator, Sample, amount, zone};
 use tutti_ump::controller_state::ControllerState;
 use tutti_ump::midi2::ControlValue;
-use tutti_units::{Amplitude, Bipolar, Cents, Db, Normalized, SampleRate, Seconds};
+use tutti_units::{Amplitude, Bipolar, Cents, Db, Normalized, SampleRate, Samples, Seconds};
 
 use crate::modulators::{channel, send, u7};
 use crate::{file, load, note, sounding};
@@ -32,6 +32,7 @@ const REVERB: u16 = 16;
 const PAN: u16 = 17;
 const DELAY_MOD_LFO: u16 = 21;
 const FREQ_MOD_LFO: u16 = 22;
+const DELAY_VIB_LFO: u16 = 23;
 const FREQ_VIB_LFO: u16 = 24;
 const ATTACK_MOD: u16 = 26;
 const SUSTAIN_MOD: u16 = 29;
@@ -619,6 +620,102 @@ fn the_modulation_lfo_is_a_delayed_triangle() {
     }
 }
 
+/// The frames of [`tone`] under a vibrato of an octave either way at -851 cents of rate, the
+/// controls read every 64 frames: `delay_at` is the LFO's delay as the read at a frame has it.
+fn swung(frames: usize, delay_at: impl Fn(usize) -> f64) -> Vec<f64> {
+    let rate = 440.0 * 2.0_f64.powf((-851.0 - 6900.0) / 1200.0);
+    let (mut position, mut speed) = (0.0_f64, 1.0);
+    (0..frames)
+        .map(|frame| {
+            if frame % 64 == 0 {
+                let phase = ((frame as f64 - delay_at(frame)).max(0.0) * rate / RATE).fract();
+                let triangle = if phase < 0.25 {
+                    4.0 * phase
+                } else if phase < 0.75 {
+                    2.0 - 4.0 * phase
+                } else {
+                    4.0 * phase - 4.0
+                };
+                speed = 2.0_f64.powf(triangle);
+            }
+            let x = 16_000.0 / 32_768.0 * 0.5 * (2.0 * PI * position / 100.0).sin();
+            position += speed;
+            x
+        })
+        .collect()
+}
+
+/// The frames of a note on [`tone`] with that vibrato after a delay of `region` timecents, with
+/// `added` frames of [`Mix::vibrato_delay`] up to frame `at` and `then` from it.
+fn delayed(region: i16, added: usize, at: usize, then: usize) -> Vec<f64> {
+    let mut generators = instant();
+    generators.extend([
+        amount(DELAY_VIB_LFO, region),
+        amount(FREQ_VIB_LFO, -851),
+        amount(VIB_LFO_TO_PITCH, 1200),
+    ]);
+    let bank = tone(generators);
+    let mut voice = started(&bank, 60, &channel());
+    let mut frames = Vec::new();
+    for (added, count) in [(added, at), (then, 48_000 - at)] {
+        let mix = Mix {
+            vibrato_delay: Samples::new(added),
+            ..Mix::default()
+        };
+        let [dry, ..] = render_with(&mut voice, &bank, &channel(), count, 0.0, mix);
+        frames.extend(dry);
+    }
+    frames
+}
+
+/// The frames are those of a vibrato with `delay_at`, to the reading's error on a sine of 100
+/// points.
+#[track_caller]
+fn assert_swung(got: &[f64], delay_at: impl Fn(usize) -> f64) {
+    let expected = swung(got.len(), delay_at);
+    let off = got
+        .iter()
+        .zip(&expected)
+        .position(|(got, expected)| (got - expected).abs() > 1e-4);
+    assert_eq!(off, None, "the first frame that is off");
+}
+
+/// -32768 is no delay, and -3600 timecents an eighth of a second, 6000 frames.
+#[test]
+fn a_vibrato_delay_in_frames_is_added_to_the_region_s() {
+    assert_swung(&delayed(-32_768, 0, 0, 0), |_| 0.0);
+    assert_swung(&delayed(-32_768, 24_000, 0, 24_000), |_| 24_000.0);
+    assert_swung(&delayed(-3600, 12_000, 0, 12_000), |_| 18_000.0);
+}
+
+#[test]
+fn a_vibrato_delay_changed_before_the_vibrato_starts_moves_the_start() {
+    let change = |at: usize, before: f64, after: f64| {
+        move |frame: usize| if frame < at { before } else { after }
+    };
+    // Lengthened and shortened, counted from the start of the note.
+    assert_swung(
+        &delayed(-3600, 6_000, 4_800, 24_000),
+        change(4_800, 12_000.0, 30_000.0),
+    );
+    assert_swung(
+        &delayed(-32_768, 24_000, 4_800, 9_600),
+        change(4_800, 24_000.0, 9_600.0),
+    );
+    // Shortened to a delay already past: as though it had been that all along.
+    assert_swung(
+        &delayed(-32_768, 24_000, 9_600, 0),
+        change(9_600, 24_000.0, 0.0),
+    );
+}
+
+#[test]
+fn a_vibrato_delay_changed_after_the_vibrato_starts_changes_nothing() {
+    assert_swung(&delayed(-32_768, 0, 9_600, 24_000), |_| 0.0);
+    assert_swung(&delayed(-3600, 0, 9_600, 24_000), |_| 6_000.0);
+    assert_swung(&delayed(-32_768, 4_800, 9_600, 0), |_| 4_800.0);
+}
+
 /// Spec: sf2/9.1.6#2
 #[test]
 fn the_lfos_move_the_pitch_and_the_cutoff() {
@@ -1165,6 +1262,11 @@ fn a_voice_does_not_allocate() {
     let mut voice = Voice::new(VoiceSettings {
         rate: SampleRate::HZ_48000,
     });
+    // A vibrato delay that changes before the vibrato starts makes its LFO again.
+    let later = |added| Mix {
+        vibrato_delay: Samples::new(added),
+        ..Mix::default()
+    };
     assert_no_alloc(|| {
         voice.start(&bank, struck, &channel);
         for block in 0..20 {
@@ -1174,7 +1276,8 @@ fn a_voice_does_not_allocate() {
                 reverb: [c, d],
                 chorus: [e, f],
             };
-            voice.render(&bank, &channel, Cents::new(0.0), Mix::default(), out);
+            let mix = later(if block < 4 { 4_000 } else { 8_000 });
+            voice.render(&bank, &channel, Cents::new(0.0), mix, out);
             if block == 0 {
                 // In its decay, 6 dB down, above the sustain of 10: the pedal catches it.
                 voice.release();

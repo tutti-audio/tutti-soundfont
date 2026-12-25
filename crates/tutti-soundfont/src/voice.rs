@@ -80,6 +80,16 @@ pub struct Mix {
     pub reverb: Option<Normalized>,
     /// The chorus send in place of the bank's.
     pub chorus: Option<Normalized>,
+    /// A time added to the vibrato LFO's delay, `delayVibLFO` (§8.1.2, generator 23), in frames
+    /// at the voice's rate. It is a time, not a timecent offset that scales the region's delay,
+    /// so it delays a region with none by as much; the sum is not kept in the generator's range.
+    ///
+    /// The delay counts from the start of the note, and is read with the other controls every 64
+    /// frames. While the vibrato has not started, a change moves the start: to the new sum, or,
+    /// where that has already passed, the LFO goes on from the next read as one that had that
+    /// delay all along, so the pitch may step. Once the vibrato has started, a change does
+    /// nothing to the note, and a note with no delay at all has started at its first frame.
+    pub vibrato_delay: Samples,
     /// Added to the filter's cutoff, `initialFilterFc` (§8.1.2, generator 8).
     pub cutoff: Cents,
     /// Added to how far the vibrato LFO moves the pitch, `vibLfoToPitch` (generator 6).
@@ -98,6 +108,7 @@ impl Default for Mix {
             pan: Bipolar::NEUTRAL,
             reverb: None,
             chorus: None,
+            vibrato_delay: Samples::ZERO,
             cutoff: Cents::new(0.0),
             vibrato: Cents::new(0.0),
             filter_sweep: Cents::new(0.0),
@@ -153,8 +164,10 @@ impl Wave {
     }
 
     fn set(&mut self, delay: f64, rate: f64, output: SampleRate) {
-        // A delay that is changed while it runs counts from the start of the note.
-        if delay != self.delay && (self.elapsed as f64) < self.delay * output.get() {
+        // A delay that is changed while it runs counts from the start of the note. At the first
+        // frame nothing has run, whatever the delay was.
+        let waiting = self.elapsed == 0 || (self.elapsed as f64) < self.delay * output.get();
+        if delay != self.delay && waiting {
             let elapsed = self.elapsed;
             *self = Self::new(delay, rate, output);
             self.advance(elapsed as usize);
@@ -684,7 +697,8 @@ impl Voice {
             part.modulation.retarget(of.modulation(key, rate));
             let [swell, vibrato] = of.waves();
             part.swell.set(swell.0, swell.1, rate);
-            part.vibrato.set(vibrato.0, vibrato.1, rate);
+            let added = mix.vibrato_delay.to_seconds(rate).get();
+            part.vibrato.set(vibrato.0 + added, vibrato.1, rate);
             *read = Some(of);
         }
         // The pitch of the last layer, the right sample of a pair, is that of them all.
