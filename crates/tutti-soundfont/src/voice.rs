@@ -10,7 +10,7 @@ use tutti_dsp_oscillator::{Lfo, LfoWave};
 use tutti_dsp_sample::{Interpolation, LoopMode, ReadRate, SamplePoint, SampleReader};
 use tutti_dsp_section::{Svf, SvfCoefficients, SvfParts, SvfState, prewarp_clamped};
 use tutti_dsp_spatial::{PanLaw, pan_gains};
-use tutti_dsp_synthesis::{Envelope, EnvelopeCurve, EnvelopeDesign, EnvelopeStages};
+use tutti_dsp_synthesis::{Envelope, EnvelopeCurve, EnvelopeDesign, EnvelopeStage, EnvelopeStages};
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_soundfont_file::ValueGenerator as G;
@@ -343,6 +343,8 @@ fn amplitude(centibels: f64) -> f64 {
 ///   is clamped, and may take it past the generator's range.
 /// - The specification says nothing of legato or portamento onto a releasing note:
 ///   [`resume`](Self::resume) reads it as an attack from the level the note has reached.
+/// - A damper pedal pressed after the key is up catches a note by the volume envelope:
+///   [`recapture`](Self::recapture) states what follows for the rest of the voice.
 /// - A linked pair takes the pitch, both sample and generators, of its right sample (§7.10).
 /// - Exclusive classes are the host's to apply, with [`Region::exclusive_class`] and
 ///   [`damp`](Self::damp) (§8.1.2, generator 57).
@@ -441,7 +443,8 @@ impl Voice {
     /// portamento onto a releasing note does: both envelopes attack from the levels they are at
     /// and go on through hold and decay to sustain, so the level does not step, and the LFOs run
     /// on. A note that is not released is only retargeted, and a [damped](Self::damp) one goes on
-    /// ending.
+    /// ending. A layer that [`recapture`](Self::recapture) caught is not releasing, and goes on
+    /// as it is.
     ///
     /// A loop until release goes round again if the release has not yet carried its sample past
     /// the loop's end; one already past it plays out to its end.
@@ -450,20 +453,67 @@ impl Voice {
         let Some(note) = &mut self.note else {
             return;
         };
-        if note.damped || !core::mem::replace(&mut note.released, false) {
+        if note.damped {
+            return;
+        }
+        let released = core::mem::replace(&mut note.released, false);
+        for part in self.parts.iter_mut().flatten().filter(|part| !part.ended) {
+            // A layer that `recapture` did not catch is releasing though the note is not.
+            if released || part.volume.stage() == EnvelopeStage::Release {
+                part.volume.retrigger();
+                part.modulation.retrigger();
+                part.loop_again();
+            }
+        }
+    }
+
+    /// Catches a releasing note again, as a damper pedal pressed after the key is up catches a
+    /// piano's string (General MIDI 2, section 3.3.7). The host decides which notes the pedal
+    /// reaches.
+    ///
+    /// A layer is caught when its volume envelope is in its release and above its sustain level.
+    /// The envelope then decays from the level it is at, at its decay's rate, to the sustain level
+    /// and stays there until the next [`release`](Self::release); the level does not jump. A layer
+    /// at or below its sustain level falls on, so a note released from its sustain, as an organ's
+    /// is, is not caught, and one whose sustain is silence, as a piano's is, is. A note that is not
+    /// released, has ended or is [damped](Self::damp) is left as it is.
+    ///
+    /// # Readings of the specifications
+    ///
+    /// The SoundFont specification says nothing of a damper pressed late, and General MIDI 2 says
+    /// nothing of the parts of a SoundFont voice. So:
+    ///
+    /// - **Modulation envelope** (SoundFont 2.04, sections 8.1.2, generators 25 to 32, and
+    ///   9.1.7): in a caught layer, General MIDI 2's rule is applied to it with its own sustain
+    ///   level. Above that level it decays to it from the level it is at; at or below it, it
+    ///   falls on, since only a new attack raises it. With no `sustainModEnv` stated its sustain
+    ///   level is its peak, so it falls on. In a layer that is not caught it falls on too.
+    /// - **A loop until release** (`sampleModes` 3, section 8.1.2, generator 54, and section
+    ///   9.1.2): a caught note is one the pedal keeps sounding, as a pedal down before the
+    ///   key is up keeps it in its loop. So a caught layer's loop goes round again if the
+    ///   release has not yet carried the sample past the loop's end; one already past it plays
+    ///   out to the sample's end.
+    /// - **A damped note** (section 8.1.2, generator 57): an exclusive class ends a note rather
+    ///   than releasing its key, so the pedal does not catch it, nor any other note that
+    ///   [`damp`](Self::damp) has ended.
+    ///
+    /// Allocates nothing.
+    pub fn recapture(&mut self) {
+        let Some(note) = &mut self.note else {
+            return;
+        };
+        if note.damped {
             return;
         }
         for part in self.parts.iter_mut().flatten().filter(|part| !part.ended) {
-            part.volume.retrigger();
-            part.modulation.retrigger();
-            let layout = part.reader.layout();
-            let at = part.reader.position();
-            if let LoopMode::UntilRelease(looped) = layout.loop_mode()
-                && at < ReadPosition::from_samples(looped.span().end)
-            {
-                // A reader with its key down again, where this one is.
-                part.reader = SampleReader::new(layout);
-                part.reader.locate(at);
+            if part.volume.stage() != EnvelopeStage::Release {
+                continue;
+            }
+            part.volume.recapture();
+            if part.volume.stage() != EnvelopeStage::Release {
+                part.modulation.recapture();
+                part.loop_again();
+                note.released = false;
             }
         }
     }
@@ -717,6 +767,20 @@ impl Voice {
 }
 
 impl Part {
+    /// Lets a loop until release that the sample has not left go round again, as with the key
+    /// down.
+    fn loop_again(&mut self) {
+        let layout = self.reader.layout();
+        let at = self.reader.position();
+        if let LoopMode::UntilRelease(looped) = layout.loop_mode()
+            && at < ReadPosition::from_samples(looped.span().end)
+        {
+            // A reader with its key down again, where this one is.
+            self.reader = SampleReader::new(layout);
+            self.reader.locate(at);
+        }
+    }
+
     /// Reads the next `out.len()` frames of the sample, `false` if `points` are not the sample's.
     fn read<F: Float, S: SamplePoint<F>>(&mut self, points: &[S], out: &mut [F]) -> bool {
         let still = [F::default(); PERIOD];

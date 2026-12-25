@@ -37,6 +37,7 @@ const ATTACK_MOD: u16 = 26;
 const SUSTAIN_MOD: u16 = 29;
 const RELEASE_MOD: u16 = 30;
 const DELAY_MOD: u16 = 25;
+const DECAY_MOD: u16 = 28;
 const HOLD_MOD: u16 = 27;
 const DELAY_VOL: u16 = 33;
 const ATTACK_VOL: u16 = 34;
@@ -834,6 +835,246 @@ fn a_loop_until_release_resumed_before_its_end_goes_round_again() {
     assert!(voice.is_ended());
 }
 
+/// A decay of 100 dB a second to silence, and a release of the same rate.
+fn damped_string() -> Vec<Generator> {
+    let mut generators = instant();
+    generators.extend([
+        amount(DECAY_VOL, 0),
+        amount(SUSTAIN_VOL, 400),
+        amount(RELEASE_VOL, 0),
+    ]);
+    generators
+}
+
+/// Released in its decay, 20 dB down, and caught: the decay goes on from there at its 100 dB in
+/// 48000 frames to the sustain, 40 dB down, and a second release falls from that.
+#[test]
+fn a_recaptured_note_decays_from_its_level_to_its_sustain() {
+    let bank = constant(damped_string());
+    let mut voice = started(&bank, 60, &channel());
+    render(&mut voice, &bank, 4_800);
+    voice.release();
+    render(&mut voice, &bank, 4_800);
+    voice.recapture();
+    near(voice.level().get(), db(-20.0), 1e-9);
+
+    let caught = render(&mut voice, &bank, 24_000);
+    near(caught[0], 0.25 * db(-20.0), 1e-9);
+    near(caught[4_800], 0.25 * db(-30.0), 1e-9);
+    near(caught[9_599], 0.25 * db(-20.0 - 9_599.0 / 480.0), 1e-9);
+    near(caught[23_999], 0.25 * db(-40.0), 1e-9);
+
+    voice.release();
+    let after = render(&mut voice, &bank, 4_800);
+    near(after[2_400], 0.25 * db(-45.0), 1e-9);
+}
+
+/// The frames of `voice` after `recapture` are those of the voice without it.
+#[track_caller]
+fn assert_not_caught(mut voice: Voice, bank: &Bank) {
+    let mut other = voice.clone();
+    voice.recapture();
+    assert_eq!(voice.level(), other.level());
+    assert_eq!(
+        render(&mut voice, bank, 9_600),
+        render(&mut other, bank, 9_600)
+    );
+    assert_eq!(voice.is_ended(), other.is_ended());
+}
+
+#[test]
+fn a_recapture_changes_nothing_where_there_is_nothing_to_catch() {
+    // A sustain of 20 dB down: not released; released from it, at it and under it.
+    let mut generators = instant();
+    generators.extend([
+        amount(DECAY_VOL, -3986),
+        amount(SUSTAIN_VOL, 200),
+        amount(RELEASE_VOL, 0),
+    ]);
+    let bank = constant(generators);
+    let mut voice = started(&bank, 60, &channel());
+    render(&mut voice, &bank, 4_800);
+    assert_not_caught(voice.clone(), &bank);
+    voice.release();
+    assert_not_caught(voice.clone(), &bank);
+    render(&mut voice, &bank, 4_800);
+    assert_not_caught(voice, &bank);
+
+    // An organ, whose sustain is its peak, with a modulation envelope above its own sustain.
+    let mut generators = instant();
+    generators.extend([
+        amount(RELEASE_VOL, 4800),
+        amount(HOLD_MOD, 4800),
+        amount(SUSTAIN_MOD, 500),
+        amount(RELEASE_MOD, 1200),
+        amount(MOD_ENV_TO_PITCH, 1200),
+    ]);
+    let bank = tone(generators);
+    let mut voice = started(&bank, 60, &channel());
+    render(&mut voice, &bank, 4_800);
+    voice.release();
+    render(&mut voice, &bank, 4_800);
+    assert_not_caught(voice, &bank);
+
+    // An organ's loop until release, which is left to play its tail.
+    let bank = marked(3);
+    let mut voice = started(&bank, 60, &channel());
+    render(&mut voice, &bank, 1_000);
+    voice.release();
+    assert_not_caught(voice, &bank);
+
+    // A damped note, while it falls.
+    let bank = constant(damped_string());
+    let mut voice = started(&bank, 60, &channel());
+    render(&mut voice, &bank, 640);
+    voice.damp();
+    render(&mut voice, &bank, 64);
+    assert!(!voice.is_ended());
+    assert_not_caught(voice.clone(), &bank);
+
+    // A note that has ended.
+    render(&mut voice, &bank, 4_800);
+    voice.recapture();
+    assert!(voice.is_ended());
+}
+
+/// The modulation envelope of a caught note moves the pitch: still at its peak when the key is
+/// released, and three quarters of the way up half a second on. It decays to a sustain of a half;
+/// with its sustain at its peak it is under it, and falls on.
+#[test]
+fn a_recaptured_modulation_envelope_keeps_to_its_own_sustain_level() {
+    let cases = [
+        // Its sustain generator, then its level 12000 and 48000 frames after the catch.
+        (500, 0.625, 0.5),
+        (0, 0.625, 0.25),
+    ];
+    for (sustain, soon, later) in cases {
+        let mut generators = instant();
+        generators.extend([
+            amount(DECAY_VOL, 4800),
+            amount(SUSTAIN_VOL, 1000),
+            amount(RELEASE_VOL, 4800),
+            amount(DELAY_MOD, -32_768),
+            amount(ATTACK_MOD, -32_768),
+            amount(HOLD_MOD, 4800),
+            amount(DECAY_MOD, 1200),
+            amount(SUSTAIN_MOD, sustain),
+            amount(RELEASE_MOD, 1200),
+            amount(MOD_ENV_TO_PITCH, 1200),
+        ]);
+        let bank = tone(generators);
+        let mut voice = started(&bank, 60, &channel());
+        render(&mut voice, &bank, 4_800);
+        voice.release();
+        // The whole range in 96000 frames.
+        render(&mut voice, &bank, 24_000);
+        voice.recapture();
+        let dry = render(&mut voice, &bank, 49_000);
+        let pitch = |at: usize| 100.0 / period(&dry[at - 500..at + 500]);
+        near(pitch(12_000), 2.0_f64.powf(soon), 2e-3);
+        near(pitch(48_000), 2.0_f64.powf(later), 2e-3);
+    }
+}
+
+#[test]
+fn a_loop_until_release_caught_before_its_end_goes_round_again() {
+    let mut points = [16_384; 100];
+    points[90..].fill(-16_384);
+    let mut generators = instant();
+    generators.extend([
+        amount(MODES, 3),
+        amount(DECAY_VOL, 4800),
+        amount(SUSTAIN_VOL, 1000),
+        amount(RELEASE_VOL, 4800),
+    ]);
+    let bank = bank(&points, [0, 100, 10, 90], generators);
+    let tail = |frames: &[f64]| frames.iter().any(|&x| x < 0.0);
+    let mut voice = started(&bank, 60, &channel());
+    render(&mut voice, &bank, 1_000);
+    voice.release();
+    voice.recapture();
+    assert!(!tail(&render(&mut voice, &bank, 1_000)), "the loop goes on");
+
+    // Past the loop's end the sample plays out, and the note with it.
+    voice.release();
+    // The loop left the reader at frame 80 of 100: 15 frames on it is past the loop's end.
+    render(&mut voice, &bank, 15);
+    voice.recapture();
+    assert!(tail(&render(&mut voice, &bank, 200)), "the tail plays");
+    assert!(voice.is_ended());
+}
+
+/// A pair whose left has a silent sustain and whose right sustains at its peak: the pedal catches
+/// the left and not the right. A legato brings the right back and leaves the left, which is not
+/// releasing, in its decay; a release takes both.
+#[test]
+fn a_recapture_catches_each_layer_by_its_own_sustain_level() {
+    let header = |start, link, kind| Sample {
+        points: [start, start + 100, start + 10, start + 90],
+        rate: 48_000,
+        link,
+        kind,
+        ..Sample::default()
+    };
+    let side = |pan, sustain, index| {
+        let mut generators = instant();
+        generators.extend([
+            amount(PAN, pan),
+            amount(DECAY_VOL, 4800),
+            amount(SUSTAIN_VOL, sustain),
+            amount(RELEASE_VOL, 0),
+            amount(MODES, 1),
+            sample(index),
+        ]);
+        zone(generators)
+    };
+    let mut pair = file(
+        vec![zone([instrument(0)])],
+        vec![side(-500, 1000, 0), side(500, 0, 1)],
+    );
+    let points = [[16_384_i16; 100].as_slice(), &[0; 46]].concat();
+    pair.smpl = Some(
+        points
+            .iter()
+            .chain(&points)
+            .flat_map(|p| p.to_le_bytes())
+            .collect(),
+    );
+    pair.samples = vec![header(0, 1, 4), header(146, 0, 2)];
+    let bank = load(&pair);
+    let mut voice = started(&bank, 60, &channel());
+    let both = |voice: &mut Voice| {
+        let [left, right, ..] = render_with(voice, &bank, &channel(), 4_800, 0.0, Mix::default());
+        (left[4_799], right[4_799])
+    };
+    // The left decays 100 dB in 16 s and the right not at all; each releases 100 dB a second.
+    let decay = |frames: f64| -100.0 * frames / 768_000.0;
+    let release = |frames: f64| -100.0 * frames / 48_000.0;
+    both(&mut voice);
+    voice.release();
+    both(&mut voice);
+    voice.recapture();
+    let (left, right) = both(&mut voice);
+    near(
+        left,
+        0.5 * db(decay(4_800.0) + release(4_800.0) + decay(4_799.0)),
+        1e-9,
+    );
+    near(right, 0.5 * db(release(9_599.0)), 1e-9);
+
+    voice.resume(note(60), u7(127), Cents::new(0.0), None);
+    let (left, right) = both(&mut voice);
+    near(
+        left,
+        0.5 * db(decay(4_800.0) + release(4_800.0) + decay(4_800.0 + 4_799.0)),
+        1e-9,
+    );
+    near(right, 0.5, 1e-9);
+    voice.release();
+    render(&mut voice, &bank, 48_000);
+    assert!(voice.is_ended());
+}
+
 /// A linked pair: the left sample a sine of period 100 at root key 60, the right one the same
 /// with root key 48, which gives both their pitch, an octave up.
 ///
@@ -934,9 +1175,16 @@ fn a_voice_does_not_allocate() {
                 chorus: [e, f],
             };
             voice.render(&bank, &channel, Cents::new(0.0), Mix::default(), out);
+            if block == 0 {
+                // In its decay, 6 dB down, above the sustain of 10: the pedal catches it.
+                voice.release();
+                voice.recapture();
+            }
             if block == 10 {
                 voice.release();
+                voice.recapture();
                 voice.damp();
+                voice.recapture();
             }
         }
     });
