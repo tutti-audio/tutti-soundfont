@@ -295,8 +295,11 @@ fn a_chain_of_compressed_streams_has_the_length_of_all_of_them() {
 
 #[test]
 fn a_chain_a_bank_cannot_hold_is_left_out() {
-    let mut two = stream(200);
-    two[CHANNELS] = 2;
+    let two = [
+        page(2, 0, b"\x01vorbis\0\0\0\0\x02\0"),
+        page(4, 200, &[0; 7]),
+    ]
+    .concat();
     let cut = stream(200);
     let cases = [
         (

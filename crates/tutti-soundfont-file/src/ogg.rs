@@ -3,6 +3,8 @@
 
 /// The fixed part of a page header, up to and with the number of segments.
 const HEADER: usize = 27;
+/// The page flag of the first page of a stream.
+const BEGINNING_OF_STREAM: u8 = 0x02;
 /// The page flag of the last page of a stream.
 const END_OF_STREAM: u8 = 0x04;
 /// The start of the first packet of a Vorbis stream.
@@ -30,12 +32,40 @@ fn identification(first: &[u8]) -> Option<(u8, Option<[u8; 4]>)> {
     Some((channels, rest.first_chunk().copied()))
 }
 
+/// Whether `bytes` open with the capture pattern, the version of this format and flags that
+/// a page has (RFC 3533 §6).
+fn opens_a_page(bytes: &[u8]) -> bool {
+    matches!(bytes, [b'O', b'g', b'g', b'S', 0, 0..8, ..])
+}
+
+/// Whether the page at the start of `data` is whole, is the first of a stream and has the
+/// checksum it states (RFC 3533 §6): the CRC of generator 0x04C11DB7 over the page, the
+/// field itself taken as zero.
+fn is_first_page(data: &[u8]) -> bool {
+    let Some((flags, _, _, rest)) = page(data) else {
+        return false;
+    };
+    let whole = &data[..data.len() - rest.len()];
+    let checksum = whole.iter().enumerate().fold(0_u32, |crc, (at, &byte)| {
+        let byte = if (22..26).contains(&at) { 0 } else { byte };
+        (0..8).fold(crc ^ (u32::from(byte) << 24), |crc, _| {
+            (crc << 1) ^ (0x04C1_1DB7 * (crc >> 31))
+        })
+    });
+    flags & BEGINNING_OF_STREAM != 0 && whole[22..26] == checksum.to_le_bytes()
+}
+
 /// The identification of each Ogg Vorbis stream of the chain at the start of `stream`, in
 /// their order (RFC 3533 §4, Vorbis I §A.1.1), and the samples the chain decodes to: the sum
-/// of the granule positions of their end-of-stream pages. What follows a stream and is no
-/// page ends the chain.
+/// of the granule positions of their end-of-stream pages.
+///
+/// A stream after another is found as a decoder finds its next page (RFC 3533 §6): bytes that
+/// are no page are passed over to the capture pattern, and the page there is checked. It is
+/// to be the sound first page of a stream; anything else would leave audio out, and is a
+/// stream that cannot be read. With no capture pattern left, the chain has ended.
 pub(crate) struct Chain<'a> {
     rest: &'a [u8],
+    follows: bool,
 }
 
 /// One stream of a chain.
@@ -48,7 +78,10 @@ pub(crate) struct Link {
 
 impl<'a> Chain<'a> {
     pub(crate) fn new(stream: &'a [u8]) -> Self {
-        Self { rest: stream }
+        Self {
+            rest: stream,
+            follows: false,
+        }
     }
 }
 
@@ -58,7 +91,13 @@ impl Iterator for Chain<'_> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let mut rest = core::mem::take(&mut self.rest);
-        if !rest.starts_with(b"OggS") {
+        if self.follows {
+            let at = rest.windows(6).position(opens_a_page)?;
+            rest = &rest[at..];
+            if !is_first_page(rest) {
+                return Some(None);
+            }
+        } else if !rest.starts_with(b"OggS") {
             return None;
         }
         let Some((channels, rate)) = page(rest).and_then(|(_, _, first, _)| identification(first))
@@ -71,7 +110,7 @@ impl Iterator for Chain<'_> {
             };
             rest = next;
             if flags & END_OF_STREAM != 0 {
-                self.rest = next;
+                (self.rest, self.follows) = (next, true);
                 break u64::try_from(position).ok();
             }
         };

@@ -7,8 +7,9 @@ use super::{MODES, layer, load, sounding};
 use tutti_buffers::{AudioBuf, I24, Sample as _};
 use tutti_dsp_sample::LoopMode;
 use tutti_soundfont::{Bank, SampleFault, SamplePoints};
+use tutti_soundfont_file::{Content, InfoText};
 use tutti_soundfont_file_testing::{
-    Bank as File, Instrument, Preset, Sample, Zone, amount, sample, stream, version, zone,
+    Bank as File, Instrument, Preset, Sample, Zone, amount, page, sample, stream, version, zone,
 };
 use tutti_units::{SampleRate, Samples};
 use tutti_vorbis::Quality;
@@ -296,6 +297,59 @@ fn a_chain_whose_later_stream_cannot_follow_is_listed() {
     for n in 2..5 {
         assert!(matches!(fault(n), SampleFault::Decode(_)), "{}", fault(n));
     }
+}
+
+/// The points the player decodes and the length the writer's side reads of one sample of
+/// `bytes`, `None` where one of them refuses it.
+fn lengths(bytes: &[u8]) -> (Option<usize>, Option<u32>) {
+    let file = bank_of(&[bytes]).bytes();
+    let sf2 = tutti_soundfont_file::parse(&file).expect("a sound file");
+    let played = Bank::new(&sf2).expect("a bank");
+    let played = played
+        .unusable_samples()
+        .is_empty()
+        .then(|| points(&played, 0).len() - GUARD);
+    let name = InfoText::new("bank").expect("a text");
+    let (converted, _) = tutti_soundfont_file::Bank::from_sf2(&sf2, name);
+    let read = converted.samples().next().map(|(_, sample)| {
+        let Content::Stream(stream) = &sample.content else {
+            panic!("a compressed sample");
+        };
+        stream.length()
+    });
+    (played, read)
+}
+
+/// Bytes that are no page between or after chained streams are passed over to the next capture
+/// pattern, by the player and by the writer's side alike (RFC 3533 §6). `MONO` is of 200
+/// samples and `MONO2` of 300.
+///
+/// Spec: sf3/decode#9
+#[test]
+fn the_player_and_the_writer_agree_on_bytes_between_streams() {
+    let both = (Some(500), Some(500));
+    let first = (Some(200), Some(200));
+    let neither = (None, None);
+    let with = |junk: &[u8]| [MONO, junk, MONO2].concat();
+    assert_eq!(lengths(&with(b"")), both);
+    assert_eq!(lengths(&with(b"junk")), both);
+    assert_eq!(lengths(&with(&[0; 3])), both);
+    // Not the start of a page: a version of the format there is none of.
+    assert_eq!(lengths(&with(b"OggS\x01\0")), both);
+    assert_eq!(lengths(&[MONO, b"junk"].concat()), first);
+    assert_eq!(lengths(&[MONO, b"OggS\0"].concat()), first);
+    // A capture pattern with no sound first page of a stream behind it: audio would be left out.
+    assert_eq!(lengths(&with(b"OggS\0\0")), neither);
+    assert_eq!(lengths(&[MONO, b"junkOggS\0\x02"].concat()), neither);
+    // A sound page that states what a first page does and is not marked as one.
+    let mut identification = b"\x01vorbis\0\0\0\0\x01".to_vec();
+    identification.extend(8000_u32.to_le_bytes());
+    let unmarked = [page(0, 0, &identification), page(4, 300, &[0; 7])].concat();
+    assert_eq!(lengths(&[MONO, &unmarked].concat()), neither);
+    // A first page whose checksum is wrong, in a byte of the highest bit rate it states.
+    let mut damaged = MONO2.to_vec();
+    damaged[27 + 1 + 16] ^= 1;
+    assert_eq!(lengths(&[MONO, b"junk", &damaged].concat()), neither);
 }
 
 /// Two headers over the same bytes play the same decoded points.

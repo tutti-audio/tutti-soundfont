@@ -19,6 +19,13 @@ pub fn page(flags: u8, position: i64, body: &[u8]) -> Vec<u8> {
     out.push(u8::try_from(table.len()).expect("a page's segments"));
     out.extend(table);
     out.extend(body);
+    // The checksum, of the page with zeros in its place.
+    let checksum = out.iter().fold(0_u32, |crc, &byte| {
+        (0..8).fold(crc ^ (u32::from(byte) << 24), |crc, _| {
+            (crc << 1) ^ (0x04C1_1DB7 * (crc >> 31))
+        })
+    });
+    out[22..26].copy_from_slice(&checksum.to_le_bytes());
     out
 }
 
