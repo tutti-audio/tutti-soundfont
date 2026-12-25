@@ -1,10 +1,8 @@
 //! The compressed samples of a version 3 bank, decoded into the pool.
 
-use crate::pool::{GUARD, Pool, Stored};
-use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use tutti_buffers::InterleavedMut;
-use tutti_soundfont_file::{CompressedSpan, PcmSpan, SampleData, SampleSource, Sf2};
+use tutti_soundfont_file::{SampleHeader, SampleSource, Sf2};
 use tutti_units::SampleRate;
 use tutti_vorbis::{DecodeError, Decoder, SliceReader};
 
@@ -46,10 +44,18 @@ pub enum SampleFault {
 /// The frames to decode at a time.
 const BLOCK: usize = 4096;
 
-/// The values of the sample at `span`: those of its mono stream, and of each stream chained
-/// after it (RFC 3533 §4, Vorbis I §A.1.1), one after the other.
-fn decode(data: SampleData<'_>, span: CompressedSpan) -> Result<Vec<f32>, SampleFault> {
-    let stream = data.stream(span).ok_or(SampleFault::NoStream)?;
+/// The bytes of the compressed sample `header` names, `None` where it names none.
+pub(crate) fn stream<'a>(sf2: &Sf2<'a>, header: &SampleHeader) -> Option<&'a [u8]> {
+    match header.source {
+        SampleSource::Compressed(span) => sf2.sample_data().stream(span),
+        SampleSource::Pcm(_) => None,
+    }
+}
+
+/// The values of the sample whose bytes are `stream`: those of its mono stream, and of each
+/// stream chained after it (RFC 3533 §4, Vorbis I §A.1.1), one after the other.
+pub(crate) fn decode(stream: Option<&[u8]>) -> Result<Vec<f32>, SampleFault> {
+    let stream = stream.ok_or(SampleFault::NoStream)?;
     let mut decoder = Decoder::new(SliceReader::new(stream)).map_err(SampleFault::Decode)?;
     let rate = decoder.spec().rate;
     let mut values = Vec::new();
@@ -84,65 +90,4 @@ fn decode(data: SampleData<'_>, span: CompressedSpan) -> Result<Vec<f32>, Sample
             return Ok(values);
         }
     }
-}
-
-/// The pool of `sf2`: `smpl`, then each compressed sample decoded. With it, where each sample
-/// is, by index (`None` for an unusable one), and why each unusable one is.
-pub(crate) fn store(sf2: &Sf2<'_>) -> (Pool, Vec<Option<Stored>>, Vec<UnusableSample>) {
-    let mut pool = Pool::new(sf2.sample_data());
-    // A view of `smpl` ends with it, not in what is decoded after it.
-    let pcm = pool.len();
-    // The points each byte range decoded to, so that a stream is decoded and kept once.
-    let mut decoded = BTreeMap::new();
-    let mut unusable = Vec::new();
-    let stored = sf2
-        .samples()
-        .iter()
-        .enumerate()
-        .map(|(sample, header)| {
-            let span = match header.source {
-                SampleSource::Pcm(span) => return Some(Stored::pcm(span, pcm)),
-                SampleSource::Compressed(span) => span,
-            };
-            // A sample of an unknown type or in ROM plays nothing (§5.4, §10.3).
-            if header.kind.is_none_or(|kind| kind.rom) {
-                let none = PcmSpan {
-                    start: 0,
-                    end: 0,
-                    loop_start: 0,
-                    loop_end: 0,
-                };
-                return Some(Stored::pcm(none, 0));
-            }
-            let bytes = (span.first_byte, span.end_byte);
-            let at = decoded.get(&bytes).cloned();
-            let view = match at {
-                Some(view) => view,
-                None => match decode(sf2.sample_data(), span) {
-                    Ok(values) => {
-                        let view = pool.push_sample(&values, GUARD as usize);
-                        decoded.insert(bytes, view.clone());
-                        view
-                    }
-                    Err(fault) => {
-                        unusable.push(UnusableSample { sample, fault });
-                        return None;
-                    }
-                },
-            };
-            // A stream of more than `u32::MAX` frames is longer than any loop point reaches.
-            let frames = view.len() - GUARD as usize;
-            Some(Stored {
-                span: PcmSpan {
-                    start: 0,
-                    end: u32::try_from(frames).unwrap_or(u32::MAX),
-                    loop_start: span.decoded_loop_start,
-                    loop_end: span.decoded_loop_end,
-                },
-                view,
-            })
-        })
-        .collect();
-    pool.shrink();
-    (pool, stored, unusable)
 }

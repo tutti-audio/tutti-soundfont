@@ -2,12 +2,11 @@
 
 use crate::layer::Layer;
 use crate::modulator;
-#[cfg(not(feature = "sf3"))]
-use crate::pool::Stored;
 use crate::pool::{Pool, SamplePoints};
 use crate::resolve;
 #[cfg(feature = "sf3")]
 use crate::sf3::{self, UnusableSample};
+use crate::store::Store;
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -171,38 +170,33 @@ impl Bank {
     /// instrument one only when both are also fed by the same linked modulators, since otherwise
     /// one amount would not be the sum of the two; it is added beside it.
     ///
+    /// This does everything in one call. To make a bank from a file's bytes a step at a time,
+    /// showing progress or giving up midway, use a [`BankLoader`](crate::BankLoader).
+    ///
     /// # Errors
     ///
     /// Without the `sf3` feature, [`BankError::CompressedSample`] for the first compressed sample
     /// of the file, whether or not a zone plays it. [`BankError::LinkChain`] for a chain of links longer than
     /// [`LONGEST_CHAIN`](Self::LONGEST_CHAIN).
     pub fn new(sf2: &Sf2<'_>) -> Result<Self, BankError> {
-        #[cfg(not(feature = "sf3"))]
-        if let Some(sample) = sf2.samples().iter().position(|header| {
-            matches!(
-                header.source,
-                tutti_soundfont_file::SampleSource::Compressed(_)
-            )
-        }) {
-            return Err(BankError::CompressedSample { sample });
+        let mut store = Store::new(sf2)?;
+        for (sample, header) in sf2.samples().iter().enumerate() {
+            #[cfg(feature = "sf3")]
+            store.add(sample, header, sf3::stream(sf2, header));
+            #[cfg(not(feature = "sf3"))]
+            store.add(sample, header);
         }
-        // `stored` is by sample index, `None` for a sample that makes what uses it unusable.
+        Self::assemble(sf2, store)
+    }
+
+    /// The bank of `sf2`, once `store` holds each of its samples: lays the presets over their
+    /// instruments.
+    pub(crate) fn assemble(
+        sf2: &Sf2<'_>,
+        #[cfg_attr(not(feature = "sf3"), allow(unused_mut))] mut store: Store,
+    ) -> Result<Self, BankError> {
         #[cfg(feature = "sf3")]
-        let (pool, stored, unusable) = sf3::store(sf2);
-        #[cfg(not(feature = "sf3"))]
-        let pool = Pool::new(sf2.sample_data());
-        #[cfg(not(feature = "sf3"))]
-        let stored: Vec<Option<Stored>> = sf2
-            .samples()
-            .iter()
-            .map(|header| match header.source {
-                tutti_soundfont_file::SampleSource::Pcm(span) => {
-                    Some(Stored::pcm(span, pool.len()))
-                }
-                // Refused above.
-                tutti_soundfont_file::SampleSource::Compressed(_) => None,
-            })
-            .collect();
+        store.pool.shrink();
         let mut regions = Vec::new();
         let defaults = modulator::defaults();
         let presets = sf2
@@ -211,7 +205,7 @@ impl Bank {
             .map(|preset| {
                 // The parser's 16-bit zone indices bound the regions below 2^32.
                 let first = regions.len() as u32;
-                resolve::preset(sf2, &stored, &defaults, preset, &mut regions)?;
+                resolve::preset(sf2, &store.stored, &defaults, preset, &mut regions)?;
                 Ok(Preset {
                     name: preset.name,
                     bank: preset.bank,
@@ -221,11 +215,11 @@ impl Bank {
             })
             .collect::<Result<_, BankError>>()?;
         Ok(Self {
-            pool,
+            pool: store.pool,
             presets,
             regions,
             #[cfg(feature = "sf3")]
-            unusable,
+            unusable: store.unusable,
         })
     }
 

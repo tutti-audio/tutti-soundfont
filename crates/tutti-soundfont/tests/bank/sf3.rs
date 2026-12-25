@@ -6,7 +6,7 @@
 use super::{MODES, layer, load, sounding};
 use tutti_buffers::{AudioBuf, I24, Sample as _};
 use tutti_dsp_sample::LoopMode;
-use tutti_soundfont::{Bank, SampleFault, SamplePoints};
+use tutti_soundfont::{Bank, BankLoader, SampleFault, SamplePoints};
 use tutti_soundfont_file::{Content, InfoText};
 use tutti_soundfont_file_testing::{
     Bank as File, Instrument, Preset, Sample, Zone, amount, page, sample, stream, version, zone,
@@ -389,4 +389,58 @@ fn a_compressed_sample_of_an_unknown_type_is_not_decoded() {
     assert!(bank.unusable_samples().is_empty());
     assert_eq!(regions(&bank, 0), 0);
     assert!(sounding(&bank, 60, 100).is_empty());
+}
+
+/// Two good streams, one that cannot be decoded between them, a header that shares the first
+/// one's bytes and one of an unknown type, which is never decoded.
+fn mixed() -> File {
+    let mut file = bank_of(&[MONO, b"not Ogg", MONO2, MONO, MONO]);
+    file.samples[3] = file.samples[0];
+    file.samples[4].kind = 0x1f;
+    file
+}
+
+/// A step decodes one stream, and the bank is the one that one call makes.
+#[test]
+fn a_loader_decodes_one_stream_a_step() {
+    let bytes = mixed().bytes();
+    let expected = load(&mixed());
+    let mut loader = BankLoader::new(bytes.clone());
+    let mut progress = Vec::new();
+    loop {
+        let done = loader.step().unwrap().is_break();
+        progress.push((loader.samples(), loader.samples_decoded()));
+        if done {
+            break;
+        }
+    }
+    // Read; the first stream; the one that fails; the last, with its sharer; build.
+    let counts = [0, 1, 2, 4, 4];
+    assert_eq!(progress, counts.map(|done| (Some(4), done)));
+    let bank = loader.into_parts().0.expect("a loaded bank");
+    let run = BankLoader::new(bytes).run().unwrap();
+    for bank in [&bank, &run] {
+        assert_eq!(bank.unusable_samples().len(), 1);
+        assert_eq!(bank.unusable_samples()[0].sample, 1);
+        for number in 0..5 {
+            assert_eq!(regions(bank, number), regions(&expected, number));
+        }
+        for number in [0, 2, 3] {
+            assert_eq!(points(bank, number), points(&expected, number));
+        }
+        assert_eq!(points(bank, 0).as_ptr(), points(bank, 3).as_ptr());
+    }
+}
+
+/// A stream that fails in the middle is listed by the bank; no step fails for it, and dropping
+/// the loader there is fine.
+#[test]
+fn a_loader_goes_on_past_a_stream_that_cannot_be_decoded() {
+    let mut loader = BankLoader::new(mixed().bytes());
+    for _ in 0..3 {
+        assert!(loader.step().unwrap().is_continue());
+    }
+    assert_eq!(loader.samples_decoded(), 2);
+    let (bank, _) = loader.into_parts();
+    assert!(bank.is_none());
 }

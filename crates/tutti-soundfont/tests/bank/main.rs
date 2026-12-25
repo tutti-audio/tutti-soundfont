@@ -1,6 +1,7 @@
 //! A bank's regions: how presets lie over instruments, what of each sample plays and how linked
 //! samples pair. Each expected figure is read off the specification's rules.
 
+mod loader;
 mod modulators;
 #[cfg(feature = "sf3")]
 mod sf3;

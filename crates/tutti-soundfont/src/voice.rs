@@ -365,7 +365,7 @@ fn amplitude(centibels: f64) -> f64 {
 /// [`Region::exclusive_class`]: crate::Region::exclusive_class
 #[derive(Debug, Clone)]
 pub struct Voice {
-    rate: SampleRate,
+    sample_rate: SampleRate,
     note: Option<Note>,
     parts: [Option<Part>; 2],
     /// Frames into the control period.
@@ -379,7 +379,7 @@ impl Voice {
     #[must_use]
     pub fn new(settings: VoiceSettings) -> Self {
         Self {
-            rate: settings.sample_rate,
+            sample_rate: settings.sample_rate,
             note: None,
             parts: [None, None],
             frame: 0,
@@ -410,7 +410,7 @@ impl Voice {
         let Some(region) = bank.region_id(strike.region.into()) else {
             return;
         };
-        let rate = self.rate;
+        let rate = self.sample_rate;
         for (part, layer) in self.parts.iter_mut().zip(bank.region(region).layers()) {
             let values = Values::new(layer, note.sources, channel);
             let key = layer.forced_key().unwrap_or(strike.key);
@@ -676,7 +676,7 @@ impl Voice {
     /// Cents from the arrival pitch, and the frames to it.
     fn glide(&self, glide: Option<Glide>) -> (f64, f64) {
         glide.map_or((0.0, 0.0), |glide| {
-            (glide.from.get(), glide.time.get() * self.rate.get())
+            (glide.from.get(), glide.time.get() * self.sample_rate.get())
         })
     }
 
@@ -685,7 +685,7 @@ impl Voice {
         let Some(note) = self.note else {
             return;
         };
-        let rate = self.rate;
+        let rate = self.sample_rate;
         let mut values = [None, None];
         for ((part, layer), read) in self.parts.iter_mut().zip(layers).zip(&mut values) {
             let Some(part) = part else {
