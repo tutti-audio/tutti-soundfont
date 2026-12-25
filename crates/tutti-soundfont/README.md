@@ -13,6 +13,11 @@ endorsed by E-mu Systems or Creative Technology.
 Vorbis streams, with [`tutti-vorbis`](https://github.com/tutti-audio/tutti-audio-formats), when a
 bank is made. Without it such a bank is refused.
 
+## Loading
+
+`Bank::new` makes a bank in one call. `BankLoader` makes the same bank from a file's bytes a step
+at a time, for a host that shows progress or gives up midway.
+
 ## License
 
 Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or

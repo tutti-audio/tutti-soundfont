@@ -37,7 +37,7 @@ pub struct Layer {
     /// The part of the pool the sample is read from.
     pub(crate) view: Range<usize>,
     pub(crate) layout: SampleLayout,
-    pub(crate) rate: SampleRate,
+    pub(crate) sample_rate: SampleRate,
     pub(crate) correction: Cents,
     pub(crate) root_key: NoteNumber,
     pub(crate) forced_key: Option<NoteNumber>,
@@ -163,7 +163,7 @@ impl Layer {
     /// The rate the points were taken at.
     #[must_use]
     pub fn sample_rate(&self) -> SampleRate {
-        self.rate
+        self.sample_rate
     }
 
     /// The sample header's pitch correction.

@@ -2,7 +2,8 @@
 //!
 //! A [`Bank`] is made once from a model that [`tutti_soundfont_file::parse`] read: it copies the sample data
 //! into one allocation and lays every preset over its instruments (§9.4). A note is then a filter
-//! over a preset's [`Region`]s by key and velocity. The crate does no input or output, knows no
+//! over a preset's [`Region`]s by key and velocity. A [`BankLoader`] makes a [`Bank`] from a file's
+//! bytes a step at a time, for a host that shows progress or gives up midway. The crate does no input or output, knows no
 //! graph, and is `no_std` with `alloc`.
 //!
 //! "SoundFont" is a trademark registered to E-mu Systems, Inc.
@@ -47,16 +48,19 @@ extern crate alloc;
 mod bank;
 mod channel;
 mod layer;
+mod loader;
 mod modulator;
 mod pool;
 mod resolve;
 #[cfg(feature = "sf3")]
 mod sf3;
+mod store;
 mod voice;
 
 pub use bank::{Bank, BankError, PresetBank, PresetId, PresetInfo, Region, RegionId};
 pub use channel::ChannelInputs;
 pub use layer::{Layer, NoteSources};
+pub use loader::{BankLoader, LoadError};
 pub use pool::SamplePoints;
 #[cfg(feature = "sf3")]
 #[cfg_attr(docsrs, doc(cfg(feature = "sf3")))]
