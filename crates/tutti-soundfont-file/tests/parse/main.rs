@@ -2,6 +2,8 @@
 
 mod info;
 mod modulators;
+#[cfg(feature = "std")]
+mod records;
 mod samples;
 mod sf3;
 mod std_traits;

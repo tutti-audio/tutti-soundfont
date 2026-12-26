@@ -95,31 +95,51 @@ impl<'a> SampleData<'a> {
     }
 }
 
+/// What [`SampleData`] says of chunks of these sizes: how many points there are, and whether
+/// `sm24` counts.
+pub(crate) fn measure(
+    smpl: Option<u64>,
+    sm24: Option<u64>,
+    version: Version,
+    log: &mut Log,
+) -> Result<(usize, bool), ParseError> {
+    let size = usize::try_from(smpl.unwrap_or_default()).unwrap_or(usize::MAX);
+    if version.major == 2 && !size.is_multiple_of(2) {
+        return Err(ParseError::OddSampleData { size });
+    }
+    let points = size / 2;
+    let counts = sm24.is_some_and(|low| {
+        let fault = if smpl.is_none() {
+            LowBytesFault::NoSampleData
+        } else if version.minor < WIDE_MINOR {
+            LowBytesFault::Version
+        } else if low != points.next_multiple_of(2) as u64 {
+            LowBytesFault::Size
+        } else {
+            return true;
+        };
+        log.push(Place::SampleData, 0, Ignored::LowBytes { fault });
+        false
+    });
+    Ok((points, counts))
+}
+
+/// The ids of the chunks of `sdta`, in order.
+pub(crate) const CHUNKS: [ChunkId; 2] = [ChunkId(*b"smpl"), ChunkId(*b"sm24")];
+
 pub(crate) fn read<'a>(
     list: &'a [u8],
     version: Version,
     log: &mut Log,
 ) -> Result<SampleData<'a>, ParseError> {
     let sdta = ChunkId(*b"sdta");
-    let ids = [*b"smpl", *b"sm24"].map(ChunkId);
-    let [smpl, sm24] = riff::ordered(&riff::chunks(list, sdta)?, ids, sdta)?;
+    let [smpl, sm24] = riff::ordered(&riff::chunks(list, sdta)?, CHUNKS, sdta)?;
+    let size = |chunk: Option<&[u8]>| chunk.map(|chunk| chunk.len() as u64);
+    let (_, counts) = measure(size(smpl), size(sm24), version, log)?;
     let bytes = smpl.unwrap_or_default();
-    let (high, odd) = bytes.as_chunks::<2>();
-    if version.major == 2 && !odd.is_empty() {
-        return Err(ParseError::OddSampleData { size: bytes.len() });
-    }
-    let low = sm24.and_then(|low| {
-        let fault = if smpl.is_none() {
-            LowBytesFault::NoSampleData
-        } else if version.minor < WIDE_MINOR {
-            LowBytesFault::Version
-        } else if low.len() != high.len().next_multiple_of(2) {
-            LowBytesFault::Size
-        } else {
-            return low.get(..high.len());
-        };
-        log.push(Place::SampleData, 0, Ignored::LowBytes { fault });
-        None
-    });
+    let (high, _) = bytes.as_chunks::<2>();
+    let low = sm24
+        .filter(|_| counts)
+        .and_then(|low| low.get(..high.len()));
     Ok(SampleData { high, low, bytes })
 }

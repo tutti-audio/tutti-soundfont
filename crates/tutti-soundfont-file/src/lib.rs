@@ -110,6 +110,8 @@ mod info;
 mod io;
 mod modulator;
 mod ogg;
+#[cfg(feature = "std")]
+mod outline;
 mod owned;
 mod records;
 mod repair;
@@ -140,6 +142,9 @@ pub use modulator::{
     Controller, Curve, Destination, Direction, Modulator, ModulatorIndex, Polarity, Source,
     SourceController, Transform,
 };
+#[cfg(feature = "std")]
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
+pub use outline::{Records, SampleDataAt};
 pub use owned::{Bank, BankError, PresetIndex};
 pub use repair::RepairError;
 pub use sample::{

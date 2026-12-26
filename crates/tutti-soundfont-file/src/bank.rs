@@ -103,7 +103,14 @@ pub fn parse(bytes: &[u8]) -> Result<Sf2<'_>, ParseError> {
     let hydra = records::read(pdta)?;
     zone::check(&hydra)?;
     let version = info.info.version;
-    let samples = sample::read(&hydra.shdr, version, sample_data, info.has_irom, &mut log)?;
+    let samples = sample::read(
+        &hydra.shdr,
+        version,
+        sample_data.frames().get(),
+        Some(sample_data),
+        info.has_irom,
+        &mut log,
+    )?;
     let instruments = zone::instruments(&hydra, samples.len(), &mut log)?;
     let presets = zone::presets(&hydra, instruments.len(), &mut log)?;
     Ok(Sf2 {

@@ -189,14 +189,14 @@ fn channel_type(kind: u16) -> Option<u16> {
 pub(crate) fn read(
     records: &[SampleRecord],
     version: Version,
-    data: SampleData<'_>,
+    frames: usize,
+    data: Option<SampleData<'_>>,
     has_irom: bool,
     log: &mut Log,
 ) -> Result<Vec<SampleHeader>, ParseError> {
     let records = &records[..records.len().saturating_sub(1)];
     // The flag is no part of the type in a version 3 file; in version 2 it makes it undefined.
     let flag = if version.major == 3 { COMPRESSED } else { 0 };
-    let frames = data.frames().get();
     let mut out = Vec::with_capacity(records.len());
     for (record, sample) in records.iter().enumerate() {
         let rom = sample.kind & ROM != 0;
@@ -215,7 +215,7 @@ pub(crate) fn read(
                 decoded_loop_end: sample.loop_end,
             };
             // A compressed ROM sample has no bytes here to look at.
-            if !rom {
+            if let (false, Some(data)) = (rom, data) {
                 match data.stream(span) {
                     None => ignore(Ignored::StreamBounds { record }),
                     Some(stream) => {
