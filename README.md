@@ -4,65 +4,96 @@
 [![license](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 [![rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](Cargo.toml)
 
-SoundFont 2 compatible banks in Rust, written from the *SoundFont Technical Specification* 2.04,
-and their compressed version 3 extension.
-No crate here opens a file, a device or a thread: a bank is read from bytes the caller has.
+Play SoundFont files in Rust, or read and make them. A SoundFont is one file of recorded instruments, with rules for which recording each key plays.
 
-"SoundFont" is a trademark registered to E-mu Systems, Inc. These crates are not affiliated with
-or endorsed by E-mu Systems or Creative Technology. The specification is not distributed with them.
+- Turn notes into audio with the sounds of an `.sf2` or `.sf3` file.
+- List the instruments in a file.
+- Make a SoundFont from your own recordings, or change one.
+- Play large files straight from disk.
 
-## Crates
+## Example
 
-A crate's level is one above the highest crate of this repository it depends on, and 0 if it
-depends on none. Dependencies go one way: a crate depends only on crates at a lower level. CI runs
-`ci/check-layers.sh`, which fails on a dependency that does not point to a lower level and on a row
-of the table that is not at its crate's level.
+```toml
+[dependencies]
+tutti-soundfont = { git = "https://github.com/tutti-audio/tutti-soundfont" }
+tutti-soundfont-file = { git = "https://github.com/tutti-audio/tutti-soundfont" }
+tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d361eac8f261bba60dfaf7f31cbbe60b7934d824" }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d361eac8f261bba60dfaf7f31cbbe60b7934d824" }
+tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
+```
 
-| Level | Crate | What it is |
-|---|---|---|
-| 0 | [`tutti-soundfont-file`](crates/tutti-soundfont-file) | Reads a bank from bytes into a validated model, and writes one: no synthesis. `no_std`. |
-| 1 | [`tutti-soundfont`](crates/tutti-soundfont) | What a bank sounds: its regions, modulators and voice. Graph-free. `no_std`. |
+Each `rev` must be the one in this repository's [`Cargo.toml`](https://github.com/tutti-audio/tutti-soundfont/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
-Both crates build for `thumbv7em-none-eabihf`, a target with no 64-bit atomics and no std, with `sf3` and without it. CI checks it.
-Each crate's `std` feature, off by default, is the one that needs std: it adds what reads over
-`std::io`, `Bank::read` and `Bank::write` in the file crate and the streamed load in
-`tutti-soundfont`. Its `sf3` feature, off by default too, encodes samples as Ogg Vorbis and
-needs no std.
+Play one note of a file:
 
-## The specification
+```rust
+use tutti_midi1::U7;
+use tutti_midi1::channel_voice::NoteNumber;
+use tutti_soundfont::{Bank, Mix, Outputs, PresetBank, Strike, Voice, VoiceSettings, Window};
+use tutti_ump::controller_state::{ControllerState, InitialValues};
+use tutti_units::{Cents, SampleRate, Semitones};
 
-The specification is the oracle. A file is either refused with a named error or read with every
-fault the specification tolerates listed. Where its text is unclear, the documentation of the item
-concerned states the reading chosen and cites the section.
+/// One second of A4 on the first piano of the file at `path`, left and right.
+fn play(path: &str) -> Result<[Vec<f32>; 2], Box<dyn std::error::Error>> {
+    let bytes = std::fs::read(path)?;
+    let bank = Bank::new(&tutti_soundfont_file::parse(&bytes)?)?;
+    let preset = bank
+        .preset(PresetBank::new(0).unwrap(), U7::new(0).unwrap())
+        .ok_or("no preset 0")?;
 
-## Conformance
+    // The knobs of the MIDI channel, at their usual starting values.
+    let channel = ControllerState::new(InitialValues {
+        volume: U7::new(100).unwrap(),
+        pan: U7::new(64).unwrap(),
+        expression: U7::new(127).unwrap(),
+        reverb_send: U7::new(40).unwrap(),
+        chorus_send: U7::new(0).unwrap(),
+        bend_range: Semitones::new(2.0),
+        modulation_range: Cents::new(50.0),
+    });
 
-`conformance/<crate>.txt` lists the clauses each crate answers for, each one `covered` by a tagged
-test, `missing`, `unverified` (tested, with its citation not yet checked), `informative` (no
-requirement), `instrument` (only what the sound or the product does) or not applicable, the last
-three with a citation. A test claims a clause with a `/// Spec: id` line. `cargo xtask
-check-conformance` holds the lists and the tags to each other, prints the counts, and runs in CI;
-the `missing` rows are the work list.
+    // A note can start several sounds, one voice each. This plays the first.
+    let key = NoteNumber::new(69).unwrap();
+    let velocity = U7::new(100).unwrap();
+    let region = bank.regions(preset, key, velocity).next().ok_or("silent key")?;
+    let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
+    let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
+    voice.start(&bank, strike, &channel);
 
-## Minimum Rust version
+    let mut planes = vec![vec![0.0f32; 48_000]; 6];
+    let [dry_l, dry_r, reverb_l, reverb_r, chorus_l, chorus_r] = &mut planes[..] else {
+        unreachable!()
+    };
+    let outputs = Outputs {
+        dry: [dry_l, dry_r],
+        reverb: [reverb_l, reverb_r],
+        chorus: [chorus_l, chorus_r],
+    };
+    let window = Window::new(); // only used when playing from disk
+    voice.render(&bank, [&window; 2], &channel, Cents::new(0.0), Mix::default(), outputs);
+    planes.truncate(2);
+    let right = planes.pop().unwrap();
+    Ok([planes.pop().unwrap(), right])
+}
+```
 
-Rust 1.100, the toolchain `rust-toolchain.toml` pins. Raising it is a minor release.
+## The crates
 
-## Open points
+| Looking for | Use |
+|---|---|
+| Playing the notes of a SoundFont: presets, voices, playing from disk | [`tutti-soundfont`](crates/tutti-soundfont) |
+| Reading, checking, making and writing SoundFont files | [`tutti-soundfont-file`](crates/tutti-soundfont-file) |
 
-- On a damaged SF3 sample stream the two crates differ. Where a page has a wrong checksum or
-  sequence number, or a stream has no last page before the first page of the next one,
-  `tutti-soundfont-file` still counts a decoded length and `tutti-soundfont` refuses the stream.
-  In the last case the length counted is that of the later stream alone. `tutti-soundfont-file`
-  also takes the first page of a chain without checking its checksum. Closing this needs a way to
-  read the streams of a file and their lengths without parsing the codec headers, which
-  `tutti-vorbis` does not offer.
+## Good to know
+
+The crates follow version 2.04 of the *SoundFont Technical Specification*. No text of it is included here. They open no file or sound device on their own: you give them bytes and take audio from them.
+
+Both work without the standard library (`no_std`, with `alloc`). Rust 1.100 or later; that minimum is raised only in a minor release. The crates are not on crates.io yet. Build the documentation with `cargo doc --open`. To work on this repository, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+"SoundFont" is a trademark registered to E-mu Systems, Inc. These crates are not affiliated with or endorsed by E-mu Systems or Creative Technology.
 
 ## License
 
-Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or
-[MIT license](LICENSE-MIT) at your option.
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT) at your option.
 
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in
-these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above,
-without any additional terms or conditions.
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in these crates by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
