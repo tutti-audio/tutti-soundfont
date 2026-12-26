@@ -69,8 +69,8 @@ impl From<SampleIndex> for usize {
 
 /// A sound a player picks by bank number and program number (§7.2).
 ///
-/// It is a list of zones, each playing one instrument. See [the crate's quick
-/// start](crate#quick-start) for an example.
+/// It is a list of zones, each playing one instrument. See [the crate
+/// page](crate#making-a-file) for an example.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preset {
     /// The name.
@@ -162,8 +162,8 @@ pub struct PresetZone {
 
 /// Samples spread over the keyboard and velocities, as a list of zones (§7.6).
 ///
-/// One with no zone is listed as [`Ignored::ZonelessInstrument`]. See [the crate's quick
-/// start](crate#quick-start) for an example.
+/// One with no zone is listed as [`Ignored::ZonelessInstrument`]. See [the crate
+/// page](crate#making-a-file) for an example.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instrument {
     /// The name.

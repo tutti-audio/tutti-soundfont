@@ -104,7 +104,7 @@ pub enum Curve {
 
 /// One input of a modulator: what to read, and how to shape it (§8.2).
 ///
-/// See [the crate's quick start](crate#quick-start) for an example.
+/// See [the crate page](crate#making-a-file) for an example.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Source {
     /// What is read.
@@ -219,7 +219,7 @@ pub enum Transform {
 ///
 /// Its output is `amount`, scaled by what [`source`](Self::source) and
 /// [`amount_source`](Self::amount_source) read, and added to the destination. See
-/// [the crate's quick start](crate#quick-start) for an example.
+/// [the crate page](crate#making-a-file) for an example.
 ///
 /// # Rules within a zone
 ///
