@@ -120,7 +120,7 @@ pub(crate) fn linked_to(channel: SampleChannel) -> Option<SampleIndex> {
 ///
 /// Start with [`new`](Self::new) for an empty one, or [`from_sf2`](Self::from_sf2) for one that was
 /// read. Add samples first, then instruments that use them, then presets that use those. Write it
-/// with [`to_vec`](Self::to_vec). [The crate's quick start](crate#quick-start) builds one from
+/// with [`to_vec`](Self::to_vec). [The crate page](crate#making-a-file) builds one from
 /// nothing.
 ///
 /// # Examples
@@ -259,7 +259,7 @@ impl Bank {
 
     /// Creates an empty bank named `name`.
     ///
-    /// See [the crate's quick start](crate#quick-start) for an example.
+    /// See [the crate page](crate#making-a-file) for an example.
     #[must_use]
     pub fn new(name: InfoText<255>) -> Self {
         Self {
@@ -439,7 +439,7 @@ impl Bank {
     ///
     /// # Examples
     ///
-    /// See [the crate's quick start](crate#quick-start) for an example.
+    /// See [the crate page](crate#making-a-file) for an example.
     pub fn push_sample(&mut self, sample: Sample) -> Result<SampleIndex, BankError> {
         let at = self.push_linked(Vec::from([sample]), |_, _| SampleChannel::Mono)?;
         Ok(sample_index(at))
@@ -593,7 +593,7 @@ impl Bank {
     /// # Ok::<(), Box<dyn std::error::Error>>(())
     /// ```
     ///
-    /// [The crate's quick start](crate#quick-start) adds one that works.
+    /// [The crate page](crate#making-a-file) adds one that works.
     pub fn push_instrument(
         &mut self,
         instrument: Instrument,
@@ -618,7 +618,7 @@ impl Bank {
     ///
     /// # Examples
     ///
-    /// See [the crate's quick start](crate#quick-start) for an example.
+    /// See [the crate page](crate#making-a-file) for an example.
     pub fn push_preset(&mut self, preset: Preset) -> Result<PresetIndex, BankError> {
         self.check_preset(&preset)?;
         self.presets.push(Some(preset));
