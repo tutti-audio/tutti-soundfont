@@ -7,6 +7,19 @@
 //! It reads `.sf2` files (version 2.04 of the format) and `.sf3` files, the variant whose
 //! recordings are compressed. It works on bytes in memory and does no synthesis.
 //!
+//! # Quick start
+//!
+//! Listing the sounds in a file:
+//!
+//! ```no_run
+//! let bytes = std::fs::read("piano.sf2")?;
+//! let bank = tutti_soundfont_file::parse(&bytes)?;
+//! for preset in bank.presets() {
+//!     println!("{}", preset.name.as_text().to_str()?);
+//! }
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
 //! # What is in a file
 //!
 //! - A *sample* is one recording: a list of numbers called *points*, the rate they were taken at,
@@ -20,7 +33,7 @@
 //! - A *preset* is what a player picks, by bank number and program number. Its zones choose
 //!   instruments.
 //!
-//! # Quick start
+//! # Making a file
 //!
 //! The steps below build a bank of one square wave, write it as a file and read it back.
 //!
