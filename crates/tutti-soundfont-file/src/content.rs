@@ -462,6 +462,8 @@ impl RomSpan {
     }
 
     /// Returns the four addresses.
+    ///
+    /// See [`RomSpan::new`](Self::new) for an example.
     #[must_use]
     pub fn span(self) -> PcmSpan {
         self.0

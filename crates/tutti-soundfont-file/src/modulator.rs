@@ -38,6 +38,8 @@ impl SourceController {
     }
 
     /// Returns the controller number.
+    ///
+    /// See [`SourceController`](SourceController#examples) for an example.
     #[must_use]
     pub fn get(self) -> U7 {
         self.0
@@ -185,6 +187,8 @@ impl ModulatorIndex {
     }
 
     /// Returns the position in the zone's `modulators`.
+    ///
+    /// See [`ModulatorIndex`](ModulatorIndex#examples) for an example.
     #[must_use]
     pub fn get(self) -> usize {
         self.0

@@ -471,12 +471,16 @@ impl<T: Copy + Ord> ZoneRange<T> {
     }
 
     /// Returns the lowest value.
+    ///
+    /// See [`ZoneRange`](ZoneRange#examples) for an example.
     #[must_use]
     pub fn start(self) -> T {
         self.start
     }
 
     /// Returns the highest value.
+    ///
+    /// See [`ZoneRange`](ZoneRange#examples) for an example.
     #[must_use]
     pub fn end(self) -> T {
         self.end

@@ -31,6 +31,18 @@ impl InstrumentIndex {
     }
 
     /// The position in the bank's list.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_soundfont_file::{Bank, InfoText, parse};
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// // A bank of one preset, one instrument and one sample.
+    /// # let (bank, _) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("test")?);
+    /// let (index, _) = bank.instruments().next().unwrap();
+    /// assert_eq!(index.get(), 0); // the first instrument
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn get(self) -> usize {
         usize::from(self.0)
@@ -55,6 +67,18 @@ impl SampleIndex {
     }
 
     /// The position in the bank's list.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_soundfont_file::{Bank, InfoText, parse};
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// // A bank of one preset, one instrument and one sample.
+    /// # let (bank, _) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("test")?);
+    /// let (index, _) = bank.samples().next().unwrap();
+    /// assert_eq!(index.get(), 0); // the first sample
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn get(self) -> usize {
         usize::from(self.0)

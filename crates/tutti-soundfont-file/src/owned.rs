@@ -24,6 +24,18 @@ pub struct PresetIndex(usize);
 
 impl PresetIndex {
     /// The preset's position in the bank.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_soundfont_file::{Bank, InfoText, parse};
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// // A bank of one preset, one instrument and one sample.
+    /// # let (bank, _) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("test")?);
+    /// let (index, _) = bank.presets().next().unwrap();
+    /// assert_eq!(index.get(), 0); // the first preset
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn get(self) -> usize {
         self.0
