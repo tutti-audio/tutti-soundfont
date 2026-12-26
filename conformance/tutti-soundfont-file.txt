@@ -39,7 +39,7 @@ sf2/6.2#3 | reader | required | §6.2 | covered | sm24 in a file older than 2.04
 sf2/6.2#4 | reader | required | §6.2 | covered | sm24 whose size is not half of smpl, rounded up to even, is ignored | reading: the size is the chunk's own, the extra byte of an odd half included
 sf2/6.2#5 | reader | required | §6.2 | covered | when sm24 is ignored the smpl data alone is what there is |
 sf2/6.3#1 | writer | required | §6.3 | covered | at least 8 valid points come before a loop start and after its end | applies to a header's loop and to one a zone's offsets give
-sf2/6.3#2 | writer | recommended | §6.3, §7.10 | covered | the four points on each side of the two equivalent loop points are identical | a header loop a zone plays whose points differ is written as it is and listed; reading keeps the points, and a loop that a zone's offsets move is left as the points are
+sf2/6.3#2 | writer | recommended | §6.3, §7.10 | covered | the data around the loop start and around the loop end matches, four points to each side | a header loop a zone plays whose points differ is written as it is and listed; reading keeps the points, and a loop that a zone's offsets move is left as the points are
 sf2/7.2#1 | reader | required | §7.2 | covered | phdr divides into 38-byte records with at least two records, or the file is refused |
 sf2/7.2#2 | reader | required | §7.2 | covered | preset bag indices are monotonic and the terminal one matches the pbag size |
 sf2/7.2#3 | reader | required | §7.2 | covered | a preset with no zone is ignored |

@@ -17,7 +17,7 @@ use tutti_units::Unit;
 ///
 /// - A *cent* is a hundredth of a semitone. *Absolute cents* count up from about 8.18 Hz.
 /// - *Timecents* measure time on the same scale: 0 is one second, and 1200 more doubles it.
-/// - A *centibel* is a tenth of a decibel.
+/// - A *centibel* is 0.1 dB.
 /// - *0.1%* is a thousandth of the whole range.
 ///
 /// # Examples
