@@ -28,6 +28,11 @@ fn list(path: &str) -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    list("piano.sf2")?;
+    Ok(())
+}
 ```
 
 To hear a file, use [`tutti-soundfont`](https://github.com/tutti-audio/tutti-soundfont/tree/main/crates/tutti-soundfont). The [documentation of the crate](https://github.com/tutti-audio/tutti-soundfont/blob/main/crates/tutti-soundfont-file/src/lib.rs) explains what is in a file and builds one from nothing. Build it with `cargo doc --open -p tutti-soundfont-file`.

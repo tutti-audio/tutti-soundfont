@@ -75,6 +75,12 @@ fn play(path: &str) -> Result<[Vec<f32>; 2], Box<dyn std::error::Error>> {
     let right = planes.pop().unwrap();
     Ok([planes.pop().unwrap(), right])
 }
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let [left, _right] = play("piano.sf2")?;
+    assert!(left.iter().any(|&x| x != 0.0));
+    Ok(())
+}
 ```
 
 ## The crates
@@ -83,6 +89,8 @@ fn play(path: &str) -> Result<[Vec<f32>; 2], Box<dyn std::error::Error>> {
 |---|---|
 | Playing the notes of a SoundFont: presets, voices, playing from disk | [`tutti-soundfont`](crates/tutti-soundfont) |
 | Reading, checking, making and writing SoundFont files | [`tutti-soundfont-file`](crates/tutti-soundfont-file) |
+
+To send MIDI notes to a SoundFont inside an audio graph, use [`tutti-nodes-soundfont`](https://github.com/tutti-audio/tutti-nodes/tree/main/crates/tutti-nodes-soundfont), from the `tutti-nodes` repository.
 
 ## Good to know
 

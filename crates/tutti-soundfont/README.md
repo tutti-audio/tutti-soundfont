@@ -75,6 +75,12 @@ fn play(path: &str) -> Result<[Vec<f32>; 2], Box<dyn std::error::Error>> {
     let right = planes.pop().unwrap();
     Ok([planes.pop().unwrap(), right])
 }
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let [left, _right] = play("piano.sf2")?;
+    assert!(left.iter().any(|&x| x != 0.0));
+    Ok(())
+}
 ```
 
 The [documentation of the crate](https://github.com/tutti-audio/tutti-soundfont/blob/main/crates/tutti-soundfont/src/lib.rs) says which type to use for what. Build it with `cargo doc --open -p tutti-soundfont`.
