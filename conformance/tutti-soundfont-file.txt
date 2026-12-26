@@ -2,7 +2,7 @@
 # Nothing of the specification is quoted here. What a synthesizer does with a bank (§8.4, §9) is not here.
 # id | side | kind | section | status | paraphrase | note
 # The columns and statuses are in xtask/src/conformance/mod.rs; `cargo xtask check-conformance` checks them.
-sf2/1.4#1 | reader | required | §1.4, §5.1 | covered | a SoundFont 1.x file is another format: a major version other than 2 is refused |
+sf2/1.4#1 | reader | required | §1.4, §5.1 | covered | a SoundFont 1.x file is another format: a major version of 1 is refused |
 sf2/3.1#1 | reader | required | §3.1 | covered | a chunk is a four-character id, a 32-bit little-endian size and the data, padded to an even length |
 sf2/3.1#2 | reader | required | §3.1, §3.2 | covered | the INFO sub-chunks may come in any order; every other chunk and sub-chunk keeps its order |
 sf2/3.1#3 | writer | recommended | §3.1 | covered | INFO sub-chunks are best written in the order of the document |
