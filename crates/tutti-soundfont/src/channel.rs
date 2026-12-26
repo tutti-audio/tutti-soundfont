@@ -9,19 +9,21 @@ use tutti_ump::midi2::{BendValue, ControlValue};
 use tutti_ump::soundfont_nrpn;
 use tutti_units::RoundFrom;
 
-/// The values of one channel that a bank's modulators read, at MIDI 1.0's widths, in which §8.2
-/// and §9.5.3 define them. It is implemented for [`ControllerState`], so a host's channel is
-/// read where it is kept.
+/// The settings of a MIDI channel that a bank's modulators read.
+///
+/// The values have MIDI 1.0's sizes, which is how §8.2 and §9.5.3 define modulators. It is
+/// implemented for [`ControllerState`], so you pass the channel state you already keep. See
+/// [the crate's quick start](crate#quick-start) for an example.
 pub trait ChannelInputs {
-    /// A Control Change.
+    /// Returns a Control Change, such as a knob or a pedal.
     fn control(&self, controller: SourceController) -> U7;
-    /// Channel pressure.
+    /// Returns the channel pressure (how hard the keys are pressed, for all of them).
     fn channel_pressure(&self) -> U7;
-    /// The pitch wheel, 8192 at rest.
+    /// Returns the pitch wheel, 8192 at rest.
     fn pitch_wheel(&self) -> U14;
-    /// The pitch wheel sensitivity in whole semitones (RPN 0).
+    /// Returns how far the pitch wheel reaches, in whole semitones (RPN 0).
     fn pitch_wheel_sensitivity(&self) -> U7;
-    /// What SoundFont's NRPN messages add to `generator`, in its units (§9.6).
+    /// Returns what SoundFont's NRPN messages add to `generator`, in its units (§9.6).
     fn nrpn_offset(&self, generator: ValueGenerator) -> i16;
 }
 

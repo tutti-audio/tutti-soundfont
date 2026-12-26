@@ -41,6 +41,8 @@ const FALL: EnvelopeCurve = EnvelopeCurve::db_linear(Db::new(100.0)).unwrap();
 const CONVEX_ATTACK: Law = Law::Logarithmic(Decades::new(96.0 / 20.0).unwrap());
 
 /// Where a voice reads a sample of a streamed bank, for whoever loads the pages it reads next.
+///
+/// See `Bank::upcoming`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Playhead {
     /// The sample.
@@ -51,14 +53,14 @@ pub struct Playhead {
     pub rate: ReadRate,
 }
 
-/// What a voice is made for.
+/// What a [`Voice`] is made for.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VoiceSettings {
     /// The rate of the frames it renders.
     pub sample_rate: SampleRate,
 }
 
-/// A pitch that a note arrives from.
+/// A pitch that a note slides from, as portamento does.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Glide {
     /// Where it starts, from the pitch it arrives at.
@@ -67,7 +69,9 @@ pub struct Glide {
     pub time: Seconds,
 }
 
-/// What starts a voice.
+/// A note-on: which region to play, and how the key was struck.
+///
+/// See [the crate's quick start](crate#quick-start) for an example.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Strike {
     /// The region to sound, of the bank the voice starts on.
@@ -82,10 +86,27 @@ pub struct Strike {
     pub glide: Option<Glide>,
 }
 
-/// What a device adds to a note beside what the bank and the channel's controllers say.
+/// What you add to a note, beside what the bank and the channel's controllers say.
 ///
-/// The last four are added to a generator's value for the note, after its modulators, and the
-/// sum is kept in the generator's range (§10.5). The NRPN reach of §9.6.3 does not limit them.
+/// The default adds nothing. The last four fields are added to a generator's value for the note,
+/// after its modulators, and the sum stays in the generator's range (§10.5). The NRPN reach of
+/// §9.6.3 does not limit them.
+///
+/// # Examples
+///
+/// Half as loud, with more reverb:
+///
+/// ```
+/// use tutti_soundfont::Mix;
+/// use tutti_units::{Amplitude, Normalized};
+///
+/// let mix = Mix {
+///     gain: Amplitude::clamped(0.5),
+///     reverb: Some(Normalized::clamped(0.8)),
+///     ..Mix::default()
+/// };
+/// assert_eq!(mix.chorus, None); // the bank decides
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mix {
     /// A gain over the bank's.
@@ -96,15 +117,17 @@ pub struct Mix {
     pub reverb: Option<Normalized>,
     /// The chorus send in place of the bank's.
     pub chorus: Option<Normalized>,
-    /// A time added to the vibrato LFO's delay, `delayVibLFO` (§8.1.2, generator 23), in frames
-    /// at the voice's rate. It is a time, not a timecent offset that scales the region's delay,
-    /// so it delays a region with none by as much; the sum is not kept in the generator's range.
+    /// A time added to the delay before vibrato starts, in frames at the voice's rate (§8.1.2,
+    /// generator 23).
+    ///
+    /// It is a time, not a timecent offset that scales the region's delay, so a region with none
+    /// gets the same delay. The sum is not kept in the generator's range.
     ///
     /// The delay counts from the start of the note, and is read with the other controls every 64
-    /// frames. While the vibrato has not started, a change moves the start: to the new sum, or,
-    /// where that has already passed, the LFO goes on from the next read as one that had that
-    /// delay all along, so the pitch may step. Once the vibrato has started, a change does
-    /// nothing to the note, and a note with no delay at all has started at its first frame.
+    /// frames. While the vibrato has not started, a change moves the start: to the new sum, or, if
+    /// that has already passed, the LFO goes on from the next read as one that had that delay all
+    /// along, so the pitch may step. Once the vibrato has started, a change does nothing to the
+    /// note, and a note with no delay has started at its first frame.
     pub vibrato_delay: Samples,
     /// Added to the filter's cutoff, `initialFilterFc` (§8.1.2, generator 8).
     pub cutoff: Cents,
@@ -133,8 +156,11 @@ impl Default for Mix {
     }
 }
 
-/// The planes a voice adds to: the dry signal and what it sends to the reverb and the chorus,
-/// left then right. As many frames are rendered as the shortest has.
+/// Where a voice adds its sound: the dry signal and its sends to reverb and chorus, left then
+/// right.
+///
+/// As many frames are rendered as the shortest has. See [the crate's quick
+/// start](crate#quick-start) for an example.
 #[derive(Debug)]
 pub struct Outputs<'a, F> {
     /// The dry signal.
@@ -344,46 +370,104 @@ fn amplitude(centibels: f64) -> f64 {
     Db::new(centibels / 10.0).to_amplitude().get()
 }
 
-/// A voice: one note sounding one [`Region`](crate::Region) of a [`Bank`] (§9.1).
+/// One note sounding one [`Region`](crate::Region) of a [`Bank`] (§9.1).
 ///
-/// Each layer reads its sample, filters it (§9.1.3), shapes it with the volume envelope and the
-/// gain (§9.1.4) and places it (§9.1.5). The controls (the modulators, the modulation envelope,
-/// the LFOs, the pitch, the filter's design and the gains) are read every 64 frames from the
-/// start of the note, and the gains glide to their new figures over the next 64; the sample,
-/// the volume envelope and the filter run at every frame. So the frames do not depend on how
-/// they are cut into calls of [`render`](Self::render).
+/// Start it with [`start`](Self::start), ask for audio with [`render`](Self::render), and let the
+/// key go with [`release`](Self::release). One voice can be started again and again. Creating a
+/// voice and playing it allocate nothing.
 ///
-/// A sample of a streamed bank is read from what the bank keeps of it and else through the
-/// [`Window`] of its layer. A frame in neither is late: the layer slides to silence over 64 frames
-/// and fades back in over 64 once it is there ([`LateFade`]), and [`missing`](Self::missing)
-/// counts it. The note goes on, and ends when it would have.
+/// # Examples
 ///
-/// Nothing is allocated after [`new`](Self::new), which allocates nothing either.
+/// A note sounds while the key is down, then fades:
 ///
-/// A voice whose volume envelope has come down to a silent sustain has not ended: the sustain
-/// (§8.1.2, generator 37) is a real-time parameter (§8.1.3), so a modulator or an NRPN may raise
-/// it and the note is heard again. Its [`level`](Self::level) is 0 meanwhile, and a host that
-/// is short of voices takes it first.
+/// ```
+/// # use tutti_midi1::U7;
+/// # use tutti_midi1::channel_voice::NoteNumber;
+/// # use tutti_soundfont::{Bank, PresetBank};
+/// # let mut file = tutti_soundfont_file_testing::Bank::default();
+/// # // Loop the one sample, so that a note lasts while the key is down.
+/// # file.instruments[0].zones[0].generators.insert(0, tutti_soundfont_file_testing::amount(54, 1));
+/// # let bytes = file.bytes();
+/// // `bytes` is a file with one preset, whose sample loops.
+/// let bank = Bank::new(&tutti_soundfont_file::parse(&bytes)?)?;
+/// # let preset = bank.preset(PresetBank::new(0).unwrap(), U7::new(0).unwrap()).unwrap();
+/// # let key = NoteNumber::new(60).unwrap();
+/// # let velocity = U7::new(127).unwrap();
+/// # let region = bank.regions(preset, key, velocity).next().unwrap();
+/// # use tutti_ump::controller_state::{ControllerState, InitialValues};
+/// # use tutti_units::{Cents, SampleRate, Semitones};
+/// # let channel = ControllerState::new(InitialValues {
+/// #     volume: U7::new(127).unwrap(),
+/// #     pan: U7::new(64).unwrap(),
+/// #     expression: U7::new(127).unwrap(),
+/// #     reverb_send: U7::new(0).unwrap(),
+/// #     chorus_send: U7::new(0).unwrap(),
+/// #     bend_range: Semitones::new(2.0),
+/// #     modulation_range: Cents::new(50.0),
+/// # });
+/// # use tutti_soundfont::{Mix, Outputs, Strike, Voice, VoiceSettings, Window};
+/// let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
+/// let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
+/// voice.start(&bank, strike, &channel);
+/// # // Renders 512 frames and returns the dry left ones.
+/// # let render = |voice: &mut Voice| {
+/// #     let mut planes = [[0.0f32; 512]; 6];
+/// #     let [a, b, c, d, e, f] = &mut planes;
+/// #     let out = Outputs { dry: [a, b], reverb: [c, d], chorus: [e, f] };
+/// #     let window = Window::new();
+/// #     voice.render(&bank, [&window; 2], &channel, Cents::new(0.0), Mix::default(), out);
+/// #     planes[0]
+/// # };
+/// assert!(render(&mut voice).iter().any(|&x| x != 0.0));
+/// assert!(!voice.is_ended()); // the loop goes on
+///
+/// voice.release();
+/// render(&mut voice); // the release is about 1 ms here
+/// assert!(voice.is_ended());
+/// assert_eq!(voice.level().get(), 0.0);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
+///
+/// # What a voice does
+///
+/// Each layer reads its sample, filters it (§9.1.3), shapes it with the volume envelope (how
+/// loudness rises and falls) and the gain (§9.1.4), and places it left to right (§9.1.5).
+///
+/// The controls are read every 64 frames from the start of the note: modulators, the modulation
+/// envelope, the LFOs, pitch, filter and gains. The gains glide to their new values over the next 64.
+/// The sample, volume envelope and filter run at every frame. So the output does not depend on how you
+/// cut it into calls of `render`.
+///
+/// A voice whose volume envelope is down at a silent sustain has not ended. Sustain (§8.1.2,
+/// generator 37) is a real-time parameter (§8.1.3), so a modulator or an NRPN may raise it and the
+/// note is heard again. Its [`level`](Self::level) is 0 meanwhile, and a host short of voices takes
+/// it first.
+///
+/// # Late pages
+///
+/// A sample of a streamed bank is read from what the bank has in memory, else through the
+/// [`Window`] of its layer. A frame in neither is *late*: the layer slides to silence over 64
+/// frames and fades back in over 64 once the data is there ([`LateFade`]), and
+/// [`missing`](Self::missing) counts it. The note goes on, and ends when it would have.
 ///
 /// # Readings of the specification
 ///
-/// - The sample is read with a cubic Hermite interpolation: §9.7 asks only for a reading that
+/// - The sample is read with a cubic Hermite interpolation; §9.7 asks only for a reading that
 ///   approximates the model.
-/// - Absolute cents are reckoned from 440 Hz at 6900, which puts 0 at 8.1758 Hz; the
-///   specification rounds that to 8.176 (§9.3).
-/// - The filter's resonance is the height of its peak over its gain at DC (§9.1.3), not its gain
-///   at the cutoff (§8.1.2, generator 8), and the DC gain is half of it below full. With no
-///   resonance and a cutoff of 13500 cents or more the signal is not filtered (§8.1.2,
-///   generators 8 and 9).
-/// - A sustain of the volume envelope of 100 dB or more is silence.
-/// - The LFOs' and the envelope's amounts move the cutoff from the generator's value after that
-///   is clamped, and may take it past the generator's range.
+/// - Absolute cents are reckoned from 440 Hz at 6900, which puts 0 at 8.1758 Hz; the specification
+///   rounds that to 8.176 (§9.3).
+/// - The filter's resonance is the height of its peak over its gain at DC (§9.1.3), not its gain at
+///   the cutoff (§8.1.2, generator 8), and the DC gain is half of it below full. With no resonance
+///   and a cutoff of 13500 cents or more the signal is not filtered (§8.1.2, generators 8 and 9).
+/// - A volume sustain of 100 dB or more is silence.
+/// - The LFOs' and envelope's amounts move the cutoff from the generator's value after that is
+///   clamped, and may take it past the generator's range.
 /// - The specification says nothing of legato or portamento onto a releasing note:
 ///   [`resume`](Self::resume) reads it as an attack from the level the note has reached.
 /// - A damper pedal pressed after the key is up catches a note by the volume envelope:
-///   [`recapture`](Self::recapture) states what follows for the rest of the voice.
-/// - A linked pair takes the pitch, both sample and generators, of its right sample (§7.10).
-/// - Exclusive classes are the host's to apply, with [`Region::exclusive_class`] and
+///   [`recapture`](Self::recapture) states what follows.
+/// - A linked pair takes its pitch, both sample and generators, from its right sample (§7.10).
+/// - Exclusive classes are yours to apply, with [`Region::exclusive_class`] and
 ///   [`damp`](Self::damp) (§8.1.2, generator 57).
 ///
 /// [`Region::exclusive_class`]: crate::Region::exclusive_class
@@ -401,7 +485,9 @@ pub struct Voice {
 }
 
 impl Voice {
-    /// A voice that sounds nothing.
+    /// Creates a voice that sounds nothing.
+    ///
+    /// See [`Voice`] for an example.
     #[must_use]
     pub fn new(settings: VoiceSettings) -> Self {
         Self {
@@ -414,8 +500,14 @@ impl Voice {
         }
     }
 
-    /// Starts `strike` on `bank`, in place of whatever sounded. A region that `bank` does not
-    /// have sounds nothing.
+    /// Starts `strike` on `bank`, in place of whatever sounded.
+    ///
+    /// `strike.region` must come from `bank`. Only its number is looked up, so a region of another
+    /// bank plays this bank's region of that number, or nothing if there is none.
+    ///
+    /// # Examples
+    ///
+    /// See [`Voice`] for an example.
     pub fn start(&mut self, bank: &Bank, strike: Strike, channel: &impl ChannelInputs) {
         let note = Note {
             region: strike.region,
@@ -472,8 +564,61 @@ impl Voice {
         }
     }
 
-    /// Changes the sounding note to another, as a legato does: its envelopes and samples run
-    /// on, and the pitch and the modulators follow the new key and velocity. The region stays.
+    /// Changes the sounding note to another key, as playing legato does.
+    ///
+    /// The envelopes and samples run on, and the pitch and modulators follow the new key and
+    /// velocity. The region stays. A glide slides there.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_midi1::U7;
+    /// # use tutti_midi1::channel_voice::NoteNumber;
+    /// # use tutti_soundfont::{Bank, PresetBank};
+    /// # let mut file = tutti_soundfont_file_testing::Bank::default();
+    /// # // Loop the one sample, so that a note lasts while the key is down.
+    /// # file.instruments[0].zones[0].generators.insert(0, tutti_soundfont_file_testing::amount(54, 1));
+    /// # let bytes = file.bytes();
+    /// // `bytes` is a file with one preset, whose sample loops.
+    /// let bank = Bank::new(&tutti_soundfont_file::parse(&bytes)?)?;
+    /// # let preset = bank.preset(PresetBank::new(0).unwrap(), U7::new(0).unwrap()).unwrap();
+    /// # let key = NoteNumber::new(60).unwrap();
+    /// # let velocity = U7::new(127).unwrap();
+    /// # let region = bank.regions(preset, key, velocity).next().unwrap();
+    /// # use tutti_ump::controller_state::{ControllerState, InitialValues};
+    /// # use tutti_units::{Cents, SampleRate, Semitones};
+    /// # let channel = ControllerState::new(InitialValues {
+    /// #     volume: U7::new(127).unwrap(),
+    /// #     pan: U7::new(64).unwrap(),
+    /// #     expression: U7::new(127).unwrap(),
+    /// #     reverb_send: U7::new(0).unwrap(),
+    /// #     chorus_send: U7::new(0).unwrap(),
+    /// #     bend_range: Semitones::new(2.0),
+    /// #     modulation_range: Cents::new(50.0),
+    /// # });
+    /// # use tutti_soundfont::{Mix, Outputs, Strike, Voice, VoiceSettings, Window};
+    /// let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
+    /// let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
+    /// voice.start(&bank, strike, &channel);
+    /// # // Renders 512 frames and returns the dry left ones.
+    /// # let render = |voice: &mut Voice| {
+    /// #     let mut planes = [[0.0f32; 512]; 6];
+    /// #     let [a, b, c, d, e, f] = &mut planes;
+    /// #     let out = Outputs { dry: [a, b], reverb: [c, d], chorus: [e, f] };
+    /// #     let window = Window::new();
+    /// #     voice.render(&bank, [&window; 2], &channel, Cents::new(0.0), Mix::default(), out);
+    /// #     planes[0]
+    /// # };
+    /// # use tutti_soundfont::Glide;
+    /// # use tutti_units::Seconds;
+    /// render(&mut voice);
+    /// // Up an octave, sliding from the old pitch over 50 ms.
+    /// let glide = Glide { from: Cents::new(-1200.0), time: Seconds::new(0.05) };
+    /// let octave = NoteNumber::new(72).unwrap();
+    /// voice.retarget(octave, velocity, Cents::new(0.0), Some(glide));
+    /// assert!(!voice.is_ended());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn retarget(&mut self, key: NoteNumber, velocity: U7, offset: Cents, glide: Option<Glide>) {
         let glide = self.glide(glide);
         if let Some(note) = &mut self.note {
@@ -485,15 +630,64 @@ impl Voice {
         }
     }
 
-    /// [`retarget`](Self::retarget) that also brings a releasing note back, as a legato or a
-    /// portamento onto a releasing note does: both envelopes attack from the levels they are at
-    /// and go on through hold and decay to sustain, so the level does not step, and the LFOs run
-    /// on. A note that is not released is only retargeted, and a [damped](Self::damp) one goes on
-    /// ending. A layer that [`recapture`](Self::recapture) caught is not releasing, and goes on
-    /// as it is.
+    /// [`retarget`](Self::retarget), but also brings a releasing note back.
     ///
-    /// A loop until release goes round again if the release has not yet carried its sample past
-    /// the loop's end; one already past it plays out to its end.
+    /// Use it for legato or portamento onto a note whose key is already up. Both envelopes attack
+    /// from the levels they are at, so the level does not step, then go through hold and decay to
+    /// sustain; the LFOs run on. A note that is not released is only retargeted, and a
+    /// [damped](Self::damp) one goes on ending. A layer that [`recapture`](Self::recapture) caught
+    /// is not releasing, and goes on as it is.
+    ///
+    /// A loop until release goes round again if the release has not yet carried its sample past the
+    /// loop's end; one already past it plays out.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_midi1::U7;
+    /// # use tutti_midi1::channel_voice::NoteNumber;
+    /// # use tutti_soundfont::{Bank, PresetBank};
+    /// # let mut file = tutti_soundfont_file_testing::Bank::default();
+    /// # // Loop the one sample, so that a note lasts while the key is down.
+    /// # file.instruments[0].zones[0].generators.insert(0, tutti_soundfont_file_testing::amount(54, 1));
+    /// # let bytes = file.bytes();
+    /// // `bytes` is a file with one preset, whose sample loops.
+    /// let bank = Bank::new(&tutti_soundfont_file::parse(&bytes)?)?;
+    /// # let preset = bank.preset(PresetBank::new(0).unwrap(), U7::new(0).unwrap()).unwrap();
+    /// # let key = NoteNumber::new(60).unwrap();
+    /// # let velocity = U7::new(127).unwrap();
+    /// # let region = bank.regions(preset, key, velocity).next().unwrap();
+    /// # use tutti_ump::controller_state::{ControllerState, InitialValues};
+    /// # use tutti_units::{Cents, SampleRate, Semitones};
+    /// # let channel = ControllerState::new(InitialValues {
+    /// #     volume: U7::new(127).unwrap(),
+    /// #     pan: U7::new(64).unwrap(),
+    /// #     expression: U7::new(127).unwrap(),
+    /// #     reverb_send: U7::new(0).unwrap(),
+    /// #     chorus_send: U7::new(0).unwrap(),
+    /// #     bend_range: Semitones::new(2.0),
+    /// #     modulation_range: Cents::new(50.0),
+    /// # });
+    /// # use tutti_soundfont::{Mix, Outputs, Strike, Voice, VoiceSettings, Window};
+    /// let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
+    /// let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
+    /// voice.start(&bank, strike, &channel);
+    /// # // Renders 512 frames and returns the dry left ones.
+    /// # let render = |voice: &mut Voice| {
+    /// #     let mut planes = [[0.0f32; 512]; 6];
+    /// #     let [a, b, c, d, e, f] = &mut planes;
+    /// #     let out = Outputs { dry: [a, b], reverb: [c, d], chorus: [e, f] };
+    /// #     let window = Window::new();
+    /// #     voice.render(&bank, [&window; 2], &channel, Cents::new(0.0), Mix::default(), out);
+    /// #     planes[0]
+    /// # };
+    /// render(&mut voice);
+    /// voice.release();
+    /// voice.resume(key, velocity, Cents::new(0.0), None);
+    /// render(&mut voice);
+    /// assert!(!voice.is_ended()); // sounding again
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn resume(&mut self, key: NoteNumber, velocity: U7, offset: Cents, glide: Option<Glide>) {
         self.retarget(key, velocity, offset, glide);
         let Some(note) = &mut self.note else {
@@ -513,37 +707,84 @@ impl Voice {
         }
     }
 
-    /// Catches a releasing note again, as a damper pedal pressed after the key is up catches a
-    /// piano's string (General MIDI 2, section 3.3.7). The host decides which notes the pedal
-    /// reaches.
+    /// Catches a releasing note again, as a damper pedal pressed after the key is up does on a
+    /// piano (General MIDI 2, section 3.3.7).
+    ///
+    /// You decide which notes the pedal reaches. It allocates nothing.
     ///
     /// A layer is caught when its volume envelope is in its release and above its sustain level.
-    /// The envelope then decays from the level it is at, at its decay's rate, to the sustain level
-    /// and stays there until the next [`release`](Self::release); the level does not jump. A layer
-    /// at or below its sustain level falls on, so a note released from its sustain, as an organ's
-    /// is, is not caught, and one whose sustain is silence, as a piano's is, is. A note that is not
-    /// released, has ended or is [damped](Self::damp) is left as it is.
+    /// The envelope then decays from there, at its decay's rate, to the sustain level and stays
+    /// until the next [`release`](Self::release); the level does not jump. A layer at or below its
+    /// sustain level falls on. So a note released from its sustain, as an organ's is, is not
+    /// caught, and one whose sustain is silence, as a piano's is, is. A note that is not released,
+    /// has ended or is [damped](Self::damp) is left alone.
     ///
     /// # Readings of the specifications
     ///
     /// The SoundFont specification says nothing of a damper pressed late, and General MIDI 2 says
     /// nothing of the parts of a SoundFont voice. So:
     ///
-    /// - **Modulation envelope** (SoundFont 2.04, sections 8.1.2, generators 25 to 32, and
-    ///   9.1.7): in a caught layer, General MIDI 2's rule is applied to it with its own sustain
-    ///   level. Above that level it decays to it from the level it is at; at or below it, it
-    ///   falls on, since only a new attack raises it. With no `sustainModEnv` stated its sustain
-    ///   level is its peak, so it falls on. In a layer that is not caught it falls on too.
+    /// - **Modulation envelope** (SoundFont 2.04, sections 8.1.2, generators 25 to 32, and 9.1.7):
+    ///   in a caught layer, General MIDI 2's rule applies to it with its own sustain level. Above
+    ///   that level it decays to it; at or below it, it falls on, since only a new attack raises
+    ///   it. With no `sustainModEnv` stated its sustain level is its peak, so it falls on. In a
+    ///   layer that is not caught it falls on too.
     /// - **A loop until release** (`sampleModes` 3, section 8.1.2, generator 54, and section
-    ///   9.1.2): a caught note is one the pedal keeps sounding, as a pedal down before the
-    ///   key is up keeps it in its loop. So a caught layer's loop goes round again if the
-    ///   release has not yet carried the sample past the loop's end; one already past it plays
-    ///   out to the sample's end.
+    ///   9.1.2): a caught note is one the pedal keeps sounding, as a pedal down before the key is
+    ///   up keeps it in its loop. So a caught layer's loop goes round again if the release has not
+    ///   yet carried the sample past the loop's end; one already past it plays out to the sample's
+    ///   end.
     /// - **A damped note** (section 8.1.2, generator 57): an exclusive class ends a note rather
-    ///   than releasing its key, so the pedal does not catch it, nor any other note that
-    ///   [`damp`](Self::damp) has ended.
+    ///   than releasing its key, so the pedal does not catch it, nor any note that
+    ///   [`damp`](Self::damp) ended.
     ///
-    /// Allocates nothing.
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_midi1::U7;
+    /// # use tutti_midi1::channel_voice::NoteNumber;
+    /// # use tutti_soundfont::{Bank, PresetBank};
+    /// # let mut file = tutti_soundfont_file_testing::Bank::default();
+    /// # // Loop the one sample, so that a note lasts while the key is down.
+    /// # file.instruments[0].zones[0].generators.insert(0, tutti_soundfont_file_testing::amount(54, 1));
+    /// # let bytes = file.bytes();
+    /// // `bytes` is a file with one preset, whose sample loops.
+    /// let bank = Bank::new(&tutti_soundfont_file::parse(&bytes)?)?;
+    /// # let preset = bank.preset(PresetBank::new(0).unwrap(), U7::new(0).unwrap()).unwrap();
+    /// # let key = NoteNumber::new(60).unwrap();
+    /// # let velocity = U7::new(127).unwrap();
+    /// # let region = bank.regions(preset, key, velocity).next().unwrap();
+    /// # use tutti_ump::controller_state::{ControllerState, InitialValues};
+    /// # use tutti_units::{Cents, SampleRate, Semitones};
+    /// # let channel = ControllerState::new(InitialValues {
+    /// #     volume: U7::new(127).unwrap(),
+    /// #     pan: U7::new(64).unwrap(),
+    /// #     expression: U7::new(127).unwrap(),
+    /// #     reverb_send: U7::new(0).unwrap(),
+    /// #     chorus_send: U7::new(0).unwrap(),
+    /// #     bend_range: Semitones::new(2.0),
+    /// #     modulation_range: Cents::new(50.0),
+    /// # });
+    /// # use tutti_soundfont::{Mix, Outputs, Strike, Voice, VoiceSettings, Window};
+    /// let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
+    /// let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
+    /// voice.start(&bank, strike, &channel);
+    /// # // Renders 512 frames and returns the dry left ones.
+    /// # let render = |voice: &mut Voice| {
+    /// #     let mut planes = [[0.0f32; 512]; 6];
+    /// #     let [a, b, c, d, e, f] = &mut planes;
+    /// #     let out = Outputs { dry: [a, b], reverb: [c, d], chorus: [e, f] };
+    /// #     let window = Window::new();
+    /// #     voice.render(&bank, [&window; 2], &channel, Cents::new(0.0), Mix::default(), out);
+    /// #     planes[0]
+    /// # };
+    /// voice.release();
+    /// voice.recapture(); // the pedal goes down
+    /// render(&mut voice);
+    /// // This note's sustain is full, so it was released from its sustain and is not caught.
+    /// assert!(voice.is_ended());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn recapture(&mut self) {
         let Some(note) = &mut self.note else {
             return;
@@ -565,21 +806,115 @@ impl Voice {
     }
 
     /// Changes what the note's tuning adds to its pitch.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_midi1::U7;
+    /// # use tutti_midi1::channel_voice::NoteNumber;
+    /// # use tutti_soundfont::{Bank, PresetBank};
+    /// # let mut file = tutti_soundfont_file_testing::Bank::default();
+    /// # // Loop the one sample, so that a note lasts while the key is down.
+    /// # file.instruments[0].zones[0].generators.insert(0, tutti_soundfont_file_testing::amount(54, 1));
+    /// # let bytes = file.bytes();
+    /// // `bytes` is a file with one preset, whose sample loops.
+    /// let bank = Bank::new(&tutti_soundfont_file::parse(&bytes)?)?;
+    /// # let preset = bank.preset(PresetBank::new(0).unwrap(), U7::new(0).unwrap()).unwrap();
+    /// # let key = NoteNumber::new(60).unwrap();
+    /// # let velocity = U7::new(127).unwrap();
+    /// # let region = bank.regions(preset, key, velocity).next().unwrap();
+    /// # use tutti_ump::controller_state::{ControllerState, InitialValues};
+    /// # use tutti_units::{Cents, SampleRate, Semitones};
+    /// # let channel = ControllerState::new(InitialValues {
+    /// #     volume: U7::new(127).unwrap(),
+    /// #     pan: U7::new(64).unwrap(),
+    /// #     expression: U7::new(127).unwrap(),
+    /// #     reverb_send: U7::new(0).unwrap(),
+    /// #     chorus_send: U7::new(0).unwrap(),
+    /// #     bend_range: Semitones::new(2.0),
+    /// #     modulation_range: Cents::new(50.0),
+    /// # });
+    /// # use tutti_soundfont::{Mix, Outputs, Strike, Voice, VoiceSettings, Window};
+    /// let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
+    /// let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
+    /// voice.start(&bank, strike, &channel);
+    /// # // Renders 512 frames and returns the dry left ones.
+    /// # let render = |voice: &mut Voice| {
+    /// #     let mut planes = [[0.0f32; 512]; 6];
+    /// #     let [a, b, c, d, e, f] = &mut planes;
+    /// #     let out = Outputs { dry: [a, b], reverb: [c, d], chorus: [e, f] };
+    /// #     let window = Window::new();
+    /// #     voice.render(&bank, [&window; 2], &channel, Cents::new(0.0), Mix::default(), out);
+    /// #     planes[0]
+    /// # };
+    /// voice.tune(Cents::new(50.0)); // a quarter tone up
+    /// assert!(render(&mut voice).iter().any(|&x| x != 0.0));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn tune(&mut self, offset: Cents) {
         if let Some(note) = &mut self.note {
             note.offset = offset;
         }
     }
 
-    /// Changes the note's polyphonic key pressure.
+    /// Changes the note's polyphonic key pressure (how hard this one key is pressed).
+    ///
+    /// Modulators of the bank may read it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_midi1::U7;
+    /// # use tutti_midi1::channel_voice::NoteNumber;
+    /// # use tutti_soundfont::{Bank, PresetBank};
+    /// # let mut file = tutti_soundfont_file_testing::Bank::default();
+    /// # // Loop the one sample, so that a note lasts while the key is down.
+    /// # file.instruments[0].zones[0].generators.insert(0, tutti_soundfont_file_testing::amount(54, 1));
+    /// # let bytes = file.bytes();
+    /// // `bytes` is a file with one preset, whose sample loops.
+    /// let bank = Bank::new(&tutti_soundfont_file::parse(&bytes)?)?;
+    /// # let preset = bank.preset(PresetBank::new(0).unwrap(), U7::new(0).unwrap()).unwrap();
+    /// # let key = NoteNumber::new(60).unwrap();
+    /// # let velocity = U7::new(127).unwrap();
+    /// # let region = bank.regions(preset, key, velocity).next().unwrap();
+    /// # use tutti_ump::controller_state::{ControllerState, InitialValues};
+    /// # use tutti_units::{Cents, SampleRate, Semitones};
+    /// # let channel = ControllerState::new(InitialValues {
+    /// #     volume: U7::new(127).unwrap(),
+    /// #     pan: U7::new(64).unwrap(),
+    /// #     expression: U7::new(127).unwrap(),
+    /// #     reverb_send: U7::new(0).unwrap(),
+    /// #     chorus_send: U7::new(0).unwrap(),
+    /// #     bend_range: Semitones::new(2.0),
+    /// #     modulation_range: Cents::new(50.0),
+    /// # });
+    /// # use tutti_soundfont::{Mix, Outputs, Strike, Voice, VoiceSettings, Window};
+    /// let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
+    /// let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
+    /// voice.start(&bank, strike, &channel);
+    /// # // Renders 512 frames and returns the dry left ones.
+    /// # let render = |voice: &mut Voice| {
+    /// #     let mut planes = [[0.0f32; 512]; 6];
+    /// #     let [a, b, c, d, e, f] = &mut planes;
+    /// #     let out = Outputs { dry: [a, b], reverb: [c, d], chorus: [e, f] };
+    /// #     let window = Window::new();
+    /// #     voice.render(&bank, [&window; 2], &channel, Cents::new(0.0), Mix::default(), out);
+    /// #     planes[0]
+    /// # };
+    /// voice.set_pressure(U7::new(100).unwrap());
+    /// assert!(!voice.is_ended());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn set_pressure(&mut self, pressure: U7) {
         if let Some(note) = &mut self.note {
             note.sources.pressure = pressure;
         }
     }
 
-    /// Releases the note: the envelopes go to their release and a loop until release ends
-    /// (§9.1.2, §9.1.7).
+    /// Lets the key go: the envelopes go to their release and a loop until release ends (§9.1.2,
+    /// §9.1.7).
+    ///
+    /// See [`Voice`] for an example.
     pub fn release(&mut self) {
         let Some(note) = &mut self.note else {
             return;
@@ -594,8 +929,56 @@ impl Voice {
         }
     }
 
-    /// Releases the note quickly, as a note of its exclusive class does (§8.1.2, generator 57):
-    /// its volume falls its whole range in 6 ms at most.
+    /// Cuts the note off quickly, as another note of its exclusive class does (§8.1.2, generator
+    /// 57).
+    ///
+    /// Its volume falls its whole range in 6 ms at most.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_midi1::U7;
+    /// # use tutti_midi1::channel_voice::NoteNumber;
+    /// # use tutti_soundfont::{Bank, PresetBank};
+    /// # let mut file = tutti_soundfont_file_testing::Bank::default();
+    /// # // Loop the one sample, so that a note lasts while the key is down.
+    /// # file.instruments[0].zones[0].generators.insert(0, tutti_soundfont_file_testing::amount(54, 1));
+    /// # let bytes = file.bytes();
+    /// // `bytes` is a file with one preset, whose sample loops.
+    /// let bank = Bank::new(&tutti_soundfont_file::parse(&bytes)?)?;
+    /// # let preset = bank.preset(PresetBank::new(0).unwrap(), U7::new(0).unwrap()).unwrap();
+    /// # let key = NoteNumber::new(60).unwrap();
+    /// # let velocity = U7::new(127).unwrap();
+    /// # let region = bank.regions(preset, key, velocity).next().unwrap();
+    /// # use tutti_ump::controller_state::{ControllerState, InitialValues};
+    /// # use tutti_units::{Cents, SampleRate, Semitones};
+    /// # let channel = ControllerState::new(InitialValues {
+    /// #     volume: U7::new(127).unwrap(),
+    /// #     pan: U7::new(64).unwrap(),
+    /// #     expression: U7::new(127).unwrap(),
+    /// #     reverb_send: U7::new(0).unwrap(),
+    /// #     chorus_send: U7::new(0).unwrap(),
+    /// #     bend_range: Semitones::new(2.0),
+    /// #     modulation_range: Cents::new(50.0),
+    /// # });
+    /// # use tutti_soundfont::{Mix, Outputs, Strike, Voice, VoiceSettings, Window};
+    /// let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
+    /// let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
+    /// voice.start(&bank, strike, &channel);
+    /// # // Renders 512 frames and returns the dry left ones.
+    /// # let render = |voice: &mut Voice| {
+    /// #     let mut planes = [[0.0f32; 512]; 6];
+    /// #     let [a, b, c, d, e, f] = &mut planes;
+    /// #     let out = Outputs { dry: [a, b], reverb: [c, d], chorus: [e, f] };
+    /// #     let window = Window::new();
+    /// #     voice.render(&bank, [&window; 2], &channel, Cents::new(0.0), Mix::default(), out);
+    /// #     planes[0]
+    /// # };
+    /// voice.damp();
+    /// render(&mut voice); // 512 frames are 10.7 ms
+    /// assert!(voice.is_ended());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn damp(&mut self) {
         if let Some(note) = &mut self.note {
             note.damped = true;
@@ -606,14 +989,16 @@ impl Voice {
         self.release();
     }
 
-    /// Whether nothing more will sound.
+    /// Returns whether nothing more will sound.
     #[must_use]
     pub fn is_ended(&self) -> bool {
         self.parts.iter().flatten().all(|part| part.ended)
     }
 
-    /// How loud the voice is now, before its sample: the envelope under the gain, of the loudest
-    /// layer. A host that must take a voice takes the quietest.
+    /// Returns how loud the voice is now, before its sample: the envelope under the gain, of the
+    /// loudest layer.
+    ///
+    /// A host that must take a voice for a new note takes the quietest.
     #[must_use]
     pub fn level(&self) -> Amplitude {
         let level = self
@@ -626,14 +1011,17 @@ impl Voice {
         Amplitude::clamped(level)
     }
 
-    /// The output frames of all its notes that had a late frame of a sample in place of it.
+    /// Returns how many output frames, over all its notes, had a late sample frame replaced.
     #[must_use]
     pub fn missing(&self) -> Samples {
         Samples::new(self.missing)
     }
 
-    /// Where each layer reads a sample of a streamed bank that is not all in memory, the left of
-    /// a pair first: nothing for a layer that has ended, and before the first frame of a note.
+    /// Returns where each layer reads a sample of a streamed bank that is not all in memory, the
+    /// left of a pair first.
+    ///
+    /// Nothing for a layer that has ended, and before the first frame of a note. See
+    /// `Bank::upcoming`.
     #[must_use]
     pub fn playheads(&self) -> [Option<Playhead>; 2] {
         self.parts.each_ref().map(|part| {
@@ -648,10 +1036,14 @@ impl Voice {
 
     /// Adds the next frames to `out`.
     ///
-    /// `bank` is the one the voice started on, and `windows` the pages of its layers' samples, a
-    /// window for each layer of a pair; a bank that was loaded whole reads neither. `pitch` is the channel's pitch, its tuning and
-    /// pitch wheel together, which is why the pitch wheel's default modulator (§8.4.10) is not
-    /// the voice's.
+    /// It adds to what is there, so clear the buffers first. `bank` is the one the voice started
+    /// on. `windows` are the pages of its layers' samples, one window for each layer of a pair; a
+    /// bank loaded whole reads neither. `pitch` is the channel's pitch, tuning and pitch wheel
+    /// together, which is why the pitch wheel's default modulator (§8.4.10) is not the voice's.
+    ///
+    /// # Examples
+    ///
+    /// See [the crate's quick start](crate#quick-start) for an example.
     pub fn render<F: Float>(
         &mut self,
         bank: &Bank,

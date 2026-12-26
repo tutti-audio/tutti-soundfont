@@ -37,21 +37,14 @@ pub enum LoadError {
     Source(#[source] SourceError),
 }
 
-/// A [`Bank`] being made from a file's bytes a step at a time: a value that does nothing until
-/// the app runs it. It owns the bytes, and makes the bank that
-/// [`parse`](tutti_soundfont_file::parse) and [`Bank::new`] make of them.
+/// Loads a [`Bank`] from a file's bytes a step at a time.
 ///
-/// [`run`](Self::run) does all of it. To show progress, or to give up, call
-/// [`step`](Self::step) instead, read [`samples_decoded`](Self::samples_decoded) against
-/// [`samples`](Self::samples), and drop the loader to stop. Once a step has answered
-/// [`ControlFlow::Break`], `run` gives the bank at once, and
-/// [`into_parts`](Self::into_parts) gives it with the bytes.
+/// Use it to show a progress bar, or to stop halfway. It does nothing until you call it, and makes
+/// the same bank as [`parse`](tutti_soundfont_file::parse) and [`Bank::new`].
 ///
-/// The steps are: one that reads the file; with the `sf3` feature, one for each compressed
-/// stream to decode, or for each sample of one that cannot be decoded; and one that builds the presets. The first and the last take a time that
-/// grows with the whole file.
+/// It starts no thread. It allocates, so keep it off the audio thread.
 ///
-/// It starts no thread. It allocates, so it does not belong on the audio thread.
+/// # Examples
 ///
 /// ```
 /// use tutti_soundfont::BankLoader;
@@ -59,14 +52,21 @@ pub enum LoadError {
 ///
 /// let mut loader = BankLoader::new(bytes);
 /// while loader.step()?.is_continue() {
+///     // Drop `loader` here to give up.
 ///     if let Some(samples) = loader.samples() {
 ///         println!("{} of {samples}", loader.samples_decoded());
 ///     }
 /// }
-/// let bank = loader.run()?;
-/// println!("{} presets", bank.presets().len());
+/// let bank = loader.run()?; // already made, so this returns at once
+/// assert_eq!(bank.presets().len(), 1);
 /// # Ok::<(), tutti_soundfont::LoadError>(())
 /// ```
+///
+/// # The steps
+///
+/// There is one step that reads the file, one that builds the presets and, with `sf3`, one for each
+/// compressed stream to decode (or for each sample of one that cannot be decoded). The first and
+/// last take a time that grows with the whole file.
 pub struct BankLoader {
     bytes: Vec<u8>,
     state: State,
@@ -149,7 +149,9 @@ fn streams(bytes: &[u8], sf2: &Sf2<'_>) -> Vec<Option<Range<usize>>> {
 }
 
 impl BankLoader {
-    /// Creates a loader of the bank in `bytes`, the whole of a file. Nothing is read yet.
+    /// Creates a loader of the bank in `bytes`, a whole file. Nothing is read yet.
+    ///
+    /// See [`BankLoader`] for an example.
     #[must_use]
     pub const fn new(bytes: Vec<u8>) -> Self {
         Self {
@@ -162,17 +164,34 @@ impl BankLoader {
         }
     }
 
-    /// Creates a loader of a streamed bank: the start of each sample stays in memory, as much as
-    /// a note can need in `settings.lead`, and the bank keeps `source` to read the rest from
-    /// while it plays ([`Bank::open_sample`]). `source` opens the file again at each call, so
-    /// that threads can read it at once. Nothing is read yet.
+    /// Creates a loader of a bank that plays from disk.
     ///
-    /// A sample that paging would save nothing of is kept whole. A version 3 bank with a
-    /// compressed sample is read and decoded whole, as [`new`](Self::new) does it: it is not
-    /// streamed, and [`into_parts`](Self::into_parts) gives the bytes. A streamed bank is made of
-    /// the same records as a whole one and sounds as it does, but for a page that is late.
+    /// The start of each sample stays in memory, as much as a note can need in `settings.lead` (how
+    /// long a first page may take to arrive). The rest is read from `source` while notes play.
+    /// `source` opens the file anew at each call, so that several threads can read at once. Nothing
+    /// is read yet.
     ///
-    /// A step reads the records, or one sample's start.
+    /// A sample that paging would save nothing of stays whole. A version 3 bank with a compressed
+    /// sample is read and decoded whole, as by [`new`](Self::new), and
+    /// [`into_parts`](Self::into_parts) gives its bytes. A step reads the records, or one sample's
+    /// start.
+    ///
+    /// A streamed bank sounds as a whole one does, except where a page is late.
+    ///
+    /// # Examples
+    ///
+    /// A file on disk, opened as often as needed:
+    ///
+    /// ```no_run
+    /// use std::fs::File;
+    /// use tutti_soundfont::{BankLoader, StreamSettings};
+    ///
+    /// fn load(path: std::path::PathBuf) -> Result<tutti_soundfont::Bank, tutti_soundfont::LoadError> {
+    ///     BankLoader::streamed(move || File::open(&path), StreamSettings::default()).run()
+    /// }
+    /// ```
+    ///
+    /// For what to do with such a bank, see [`Bank::upcoming`].
     #[cfg(feature = "std")]
     #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
     #[must_use]
@@ -189,31 +208,39 @@ impl BankLoader {
         }
     }
 
-    /// Returns the number of compressed samples there are to decode, those of an unknown type
-    /// or in ROM not among them: `None` until a step has read the file. A bank that is not
-    /// compressed has none.
+    /// Returns how many compressed samples there are to decode, or `None` before the file is read.
+    ///
+    /// Samples of an unknown type or in ROM are not among them. A bank that is not compressed has
+    /// none.
     #[must_use]
     pub const fn samples(&self) -> Option<usize> {
         self.samples
     }
 
-    /// Returns how many of the [`samples`](Self::samples) have been decoded. One that cannot be
-    /// decoded counts too, and so does one that shares the stream of an earlier one.
+    /// Returns how many of the [`samples`](Self::samples) have been decoded.
+    ///
+    /// One that cannot be decoded counts too, and so does one that shares an earlier one's stream.
     #[must_use]
     pub const fn samples_decoded(&self) -> usize {
         self.samples_decoded
     }
 
-    /// Does one bounded part of the load: reads the file, or decodes one compressed stream, or
-    /// builds the presets. Samples that share a stream share its step, unless it cannot be decoded:
-    /// each then takes a step of its own. [`ControlFlow::Break`] says the bank is made, and every later call
-    /// says the same.
+    /// Does one part of the load: reads the file, decodes one compressed stream, or builds the
+    /// presets.
+    ///
+    /// [`ControlFlow::Break`] means the bank is made, and every later call says so again. Samples
+    /// that share a stream share its step, unless it cannot be decoded: each then takes a step of
+    /// its own.
     ///
     /// # Errors
     ///
-    /// [`LoadError`]: [`ParseError`] from the step that reads the file, and [`BankError`] as
-    /// [`Bank::new`] gives it. Every later call gives the same error. A compressed sample that
-    /// cannot be decoded is no error: the bank lists it, as for [`Bank::new`].
+    /// Returns [`LoadError`]: a [`ParseError`] from the step that reads the file, or a
+    /// [`BankError`] as from [`Bank::new`]. Every later call returns the same error. A compressed
+    /// sample that cannot be decoded is no error; the bank lists it.
+    ///
+    /// # Examples
+    ///
+    /// See [`BankLoader`] for an example.
     pub fn step(&mut self) -> Result<ControlFlow<()>, LoadError> {
         let step = match &mut self.state {
             State::Loaded(_) => return Ok(ControlFlow::Break(())),
@@ -248,11 +275,15 @@ impl BankLoader {
         }
     }
 
-    /// Loads all that is left and returns the bank.
+    /// Does all the steps left and returns the bank.
     ///
     /// # Errors
     ///
-    /// [`LoadError`], as [`step`](Self::step) gives it.
+    /// Returns a [`LoadError`] as [`step`](Self::step) does.
+    ///
+    /// # Examples
+    ///
+    /// See [`BankLoader`] for an example.
     pub fn run(mut self) -> Result<Bank, LoadError> {
         loop {
             if self.step()?.is_break()
@@ -263,8 +294,24 @@ impl BankLoader {
         }
     }
 
-    /// Returns the bank, `None` unless a step has answered [`ControlFlow::Break`], with the
-    /// file's bytes.
+    /// Returns the bank and the file's bytes.
+    ///
+    /// The bank is `None` unless a step has returned [`ControlFlow::Break`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_soundfont::BankLoader;
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// # let length = bytes.len();
+    ///
+    /// let mut loader = BankLoader::new(bytes);
+    /// while loader.step()?.is_continue() {}
+    /// let (bank, bytes) = loader.into_parts();
+    /// assert!(bank.is_some());
+    /// assert_eq!(bytes.len(), length);
+    /// # Ok::<(), tutti_soundfont::LoadError>(())
+    /// ```
     #[must_use]
     pub fn into_parts(self) -> (Option<Bank>, Vec<u8>) {
         let bank = match self.state {

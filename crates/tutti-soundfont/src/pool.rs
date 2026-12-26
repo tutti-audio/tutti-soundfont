@@ -156,8 +156,10 @@ impl Stored {
     }
 }
 
-/// The points one sample is read from: from its first point to the last of the 46 that follow
-/// its end, or to the end of the bank's sample data. A decoded sample is followed by 46 zeros.
+/// The points one sample is read from.
+///
+/// They run from its first point to the last of the 46 that follow its end (§6.1), or to the end of
+/// the file's sample data. A decoded sample is followed by 46 zeros.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum SamplePoints<'a> {
     /// 16-bit points, from `smpl`.

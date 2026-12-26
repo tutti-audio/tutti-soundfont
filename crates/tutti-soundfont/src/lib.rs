@@ -1,63 +1,185 @@
-//! What a SoundFont 2 compatible bank sounds (*SoundFont Technical Specification* 2.04).
+//! Plays SoundFont files: picks the recordings a note needs and turns them into audio.
 //!
-//! A [`Bank`] is made once from a model that [`tutti_soundfont_file::parse`] read: it copies the sample data
-//! into one allocation and lays every preset over its instruments (§9.4). A note is then a filter
-//! over a preset's [`Region`]s by key and velocity. A [`BankLoader`] makes a [`Bank`] from a file's
-//! bytes a step at a time, for a host that shows progress or gives up midway. The crate does no input or output, knows no
-//! graph, and is `no_std` with `alloc`.
+//! A SoundFont is one file with recorded instruments in it. This crate takes a file that
+//! [`tutti_soundfont_file::parse`] has read, lets you pick a preset (a sound, such as a piano), and
+//! renders the notes you play on it. It opens no device and starts no thread: you ask it for the
+//! next frames. A *frame* is one time step of audio.
 //!
-//! "SoundFont" is a trademark registered to E-mu Systems, Inc.
+//! # Quick start
 //!
-//! # Compressed banks
+//! The steps below make a file with one square wave in it, then play a note of it.
 //!
-//! A version 3 (SF3) bank may hold samples as Ogg Vorbis streams. The `sf3` feature, off by
-//! default, decodes them when the [`Bank`] is made; without it such a bank is refused with
-//! [`BankError::CompressedSample`].
+//! A real program reads its file from disk. Here [`tutti_soundfont_file`] makes one, which shows
+//! what is inside: a *sample* (the recording), an *instrument* (which keys play which sample) and a
+//! *preset* (what a player picks):
 //!
-//! Streams chained in the bytes of one sample (RFC 3533 §4) are all decoded, one after the other.
-//! A later stream that is not mono, or at another rate than the first, makes the sample
-//! unusable ([`SampleFault`]).
+//! ```
+//! use tutti_midi1::U7;
+//! use tutti_midi1::channel_voice::NoteNumber;
+//! use tutti_soundfont_file::{
+//!     Bank as FileBank, Content, InfoText, Instrument, InstrumentZone, Name, Pcm, Preset,
+//!     PresetZone, Sample, SampleGenerators, SampleMode, parse,
+//! };
+//!
+//! let mut file = FileBank::new(InfoText::new("Squares")?);
+//! let points: Vec<i16> = (0..200).map(|n| if n % 100 < 50 { 8000 } else { -8000 }).collect();
+//! let square = file.push_sample(Sample {
+//!     name: Name::new("square")?,
+//!     content: Content::Pcm(Pcm::new(points)?.looped(50..150)?),
+//!     sample_rate: 44_100.try_into()?,
+//!     original_key: NoteNumber::new(69), // A4
+//!     correction: 0,
+//! })?;
+//! // A zone says which sample plays and how. This one repeats its loop while the key is down.
+//! let instrument = file.push_instrument(Instrument {
+//!     name: Name::new("square")?,
+//!     global: None,
+//!     zones: vec![InstrumentZone {
+//!         keys: None, // every key
+//!         velocities: None,
+//!         generators: Default::default(),
+//!         sample_generators: SampleGenerators {
+//!             mode: Some(SampleMode::Continuous),
+//!             ..Default::default()
+//!         },
+//!         modulators: Vec::new(),
+//!         sample: square,
+//!     }],
+//! })?;
+//! let mut preset = Preset::new(Name::new("Square")?, 0, 0);
+//! preset.zones.push(PresetZone {
+//!     keys: None,
+//!     velocities: None,
+//!     generators: Default::default(),
+//!     modulators: Vec::new(),
+//!     instrument,
+//! });
+//! file.push_preset(preset)?;
+//! let (bytes, _) = file.to_vec()?;
+//!
+//! // From here on, this is what a player does.
+//! use tutti_soundfont::{Bank, Mix, Outputs, PresetBank, Strike, Voice, VoiceSettings, Window};
+//! use tutti_ump::controller_state::{ControllerState, InitialValues};
+//! use tutti_units::{Cents, SampleRate, Semitones};
+//!
+//! // Load the bank, then find program 0 of bank 0.
+//! let bank = Bank::new(&parse(&bytes)?)?;
+//! let preset = bank.preset(PresetBank::new(0).unwrap(), U7::new(0).unwrap()).unwrap();
+//!
+//! // A preset may answer a key with several *regions*. Each is one sound to start.
+//! let key = NoteNumber::new(69).unwrap();
+//! let velocity = U7::new(100).unwrap(); // how hard the key is struck
+//! let region = bank.regions(preset, key, velocity).next().unwrap();
+//!
+//! // The knobs of the MIDI channel, at their usual starting values.
+//! let channel = ControllerState::new(InitialValues {
+//!     volume: U7::new(100).unwrap(),
+//!     pan: U7::new(64).unwrap(),
+//!     expression: U7::new(127).unwrap(),
+//!     reverb_send: U7::new(40).unwrap(),
+//!     chorus_send: U7::new(0).unwrap(),
+//!     bend_range: Semitones::new(2.0),
+//!     modulation_range: Cents::new(50.0),
+//! });
+//!
+//! // A voice plays one region.
+//! let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
+//! let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
+//! voice.start(&bank, strike, &channel);
+//!
+//! // The dry sound, and what goes on to a reverb and a chorus, left and right each.
+//! let mut planes = [[0.0f32; 480]; 6]; // 10 ms
+//! let [dry_l, dry_r, reverb_l, reverb_r, chorus_l, chorus_r] = &mut planes;
+//! let outputs = Outputs {
+//!     dry: [dry_l, dry_r],
+//!     reverb: [reverb_l, reverb_r],
+//!     chorus: [chorus_l, chorus_r],
+//! };
+//! let window = Window::new(); // pages of samples, only used when playing from disk
+//! voice.render(&bank, [&window; 2], &channel, Cents::new(0.0), Mix::default(), outputs);
+//!
+//! assert!(planes[0].iter().any(|&x| x != 0.0)); // dry left sounds
+//! assert!(planes[2].iter().any(|&x| x != 0.0)); // some goes to the reverb
+//! assert!(planes[4].iter().all(|&x| x == 0.0)); // none goes to the chorus
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Which type should you use?
+//!
+//! To load a file:
+//!
+//! - [`Bank::new`] does it in one call.
+//! - [`BankLoader`] does it a step at a time, to show progress or give up midway. With `std` it can
+//!   also leave the samples on disk.
+//!
+//! To choose what to play:
+//!
+//! - [`Bank::presets`] lists them, and [`Bank::preset`] finds one by bank and program number.
+//! - [`Bank::regions`] says which [`Region`]s a key and velocity start.
+//!
+//! To play:
+//!
+//! - [`Voice`] sounds one region: start it, release it and [render](Voice::render) it.
+//! - [`Mix`] adds your own gain, pan and effect sends to what the bank says.
+//! - [`Layer::value`] tells you a setting of a note, if you write your own voice.
+//!
+//! Choosing how many voices sound at once, and which one to take when they run out, is yours.
+//!
+//! # Settings and modulators
+//!
+//! A *generator* is one setting of a sound, such as its filter cutoff. A *modulator* lets something
+//! played, such as velocity or a knob, move one. The voice applies both, along with the default
+//! modulators every SoundFont has (§8.4). See [`Layer::value`] for how the numbers add up.
+//!
+//! One default is left to you: the pitch wheel (§8.4.10). Pass the channel's whole pitch, tuning
+//! and wheel together, to [`Voice::render`].
 //!
 //! # Playing from disk
 //!
-//! A load made with `BankLoader::streamed` (with the `std` feature) keeps of each sample the
-//! points a note can need within [`StreamSettings::lead`] of its start, over every region that
-//! plays it, and a short loop whole. The rest comes a page at a time: the app reads where each
-//! [`Voice`] is ([`Voice::playheads`]), asks what it reads next (`Bank::upcoming`), loads those
-//! pages from the file (`Bank::open_sample`) and gives the voice a [`Window`] of them. The
-//! [`WindowPlanner`](https://docs.rs/tutti-dsp-paging) of `tutti-dsp-paging` says which. The
-//! crate starts no thread, and nothing a voice calls allocates, locks or waits.
+//! With `std`, `BankLoader::streamed` keeps only the start of each sample in memory, enough for a
+//! note to begin at once. A short loop stays whole. The rest is read a *page* (a piece of a sample)
+//! at a time, into a [`Window`] for each sample a voice plays. `Bank::upcoming` shows how.
 //!
-//! What the crate takes a note's highest pitch from, for how much of a sample stays in memory,
-//! is in the bank: its tuning, the depths of its envelope and LFOs and of its modulators, and two
-//! semitones of pitch wheel. A host that bends further or tunes higher finds the frames late,
-//! and they are counted.
+//! Nothing here starts a thread, and nothing a voice calls allocates, locks or waits.
+//!
+//! How much of a sample stays in memory depends on the highest pitch a note can reach. The crate
+//! works that out from the bank's tuning, envelopes, LFOs (slow wobbles) and modulators, and two
+//! semitones of pitch wheel. If you bend further or tune higher, pages arrive late, and
+//! [`Voice::missing`] counts the frames.
+//!
+//! # Compressed banks
+//!
+//! A version 3 (SF3) file may store samples as Ogg Vorbis streams. With the `sf3` feature they are
+//! decoded when the [`Bank`] is made. Without it such a bank is refused with
+//! [`BankError::CompressedSample`].
+//!
+//! Several streams chained in one sample's bytes (RFC 3533 §4) are decoded one after another. A
+//! later one that is not mono, or has another rate than the first, makes the sample unusable
+//! (`SampleFault`). A damaged stream is unusable too, even where `tutti-soundfont-file` counts a
+//! length for it.
 //!
 //! # Saving a preset
 //!
-//! The `serde` feature, off by default, gives `Serialize` and `Deserialize` to [`PresetBank`] and
-//! to the MIDI values of `tutti-midi1`, so an app saves a preset as its bank and program numbers.
-//!
-//! # Modulators
-//!
-//! [`Layer::value`] is a generator's value for one note: the amounts of the zones, the
-//! modulators (§9.5) with the nine default ones of §8.4, and the channel's NRPN offset (§9.6),
-//! clamped to the generator's range (§10.5). The tenth default modulator, pitch wheel to pitch
-//! (§8.4.10), is the host's: it gives the channel's pitch, tuning and wheel together.
-//!
-//! # The voice
-//!
-//! A [`Voice`] sounds one region for one [`Strike`]: a host starts it, releases it and has it
-//! [add its frames](Voice::render) to a dry signal and two effect sends.
+//! With the `serde` feature, save a preset as its [`PresetBank`] and program number. A [`PresetId`]
+//! belongs to one loaded bank.
 //!
 //! # Readings of the specification
 //!
+//! Sections cited as § are those of the *SoundFont Technical Specification* 2.04. Where its text is
+//! unclear or contradicts itself, the item concerned states the reading taken: [`Layer::layout`],
+//! [`Layer::is_instant`], [`Layer::value`], [`Voice`] and [`Bank::new`].
 //!
-//! Where the text is unclear or disagrees with itself, the item concerned states the reading and
-//! cites the section: [`Layer::layout`] (where a sample ends and when it loops),
-//! [`Layer::is_instant`] (the time -32768), [`Layer::value`] (how a source maps, the default
-//! modulators' slips, links, and the NRPN reach), [`Voice`] (how it plays) and [`Bank::new`] (which modulators are
-//! identical).
+//! # Crate features
+//!
+//! - `std` (off by default): playing from disk.
+//! - `sf3` (off by default): decoding compressed samples.
+//! - `serde` (off by default): `Serialize` and `Deserialize` for [`PresetBank`], for
+//!   [`StreamSettings`] and for the MIDI values of `tutti-midi1`.
+//!
+//! The crate is `no_std` with `alloc`.
+//!
+//! "SoundFont" is a trademark registered to E-mu Systems, Inc. This crate is not affiliated with or
+//! endorsed by E-mu Systems or Creative Technology.
 
 #![cfg_attr(not(test), no_std)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -99,3 +221,8 @@ pub use tutti_dsp_paging::{
 };
 pub use tutti_dsp_sample::{ReadRate, ReaderState, TouchedSpans};
 pub use voice::{Glide, Mix, Outputs, Playhead, Strike, Voice, VoiceSettings};
+
+// The README's examples are compiled as tests.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;

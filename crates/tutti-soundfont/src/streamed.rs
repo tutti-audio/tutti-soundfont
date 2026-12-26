@@ -44,7 +44,9 @@ impl Stream {
     }
 }
 
-/// An error of a bank's source. Two are equal where their kinds are.
+/// An error from the source of a streamed bank.
+///
+/// Two are equal when their kinds are.
 #[derive(Debug, Clone)]
 pub struct SourceError(Arc<io::Error>);
 
@@ -384,7 +386,10 @@ fn wide_points(
     Ok(read)
 }
 
-/// One sample of a streamed bank, open for reading its pages: what [`Bank::open_sample`] gives.
+/// One sample of a streamed bank, open for reading its pages.
+///
+/// [`Bank::open_sample`] gives it. Open one for each sample you are loading, on the thread that
+/// loads. See [`Bank::upcoming`] for an example.
 pub struct SampleFile {
     reader: Box<dyn ReadSeek>,
     at: SampleDataAt,
@@ -403,25 +408,31 @@ impl fmt::Debug for SampleFile {
 }
 
 impl SampleFile {
-    /// The format [`fill`](Self::fill) gives points in: `i16` or [`I24`].
+    /// Returns the format [`fill`](Self::fill) writes: `i16` or [`I24`].
     #[must_use]
     pub fn format(&self) -> SampleFormat {
         self.format
     }
 
-    /// The points of the sample, one a frame.
+    /// Returns how many points the sample has.
     #[must_use]
     pub fn frames(&self) -> Samples {
         Samples::new(self.view.len())
     }
 
-    /// Writes the points from `from` into `page`, as many as it has room for and the sample has,
-    /// and returns how many: fewer where the file ends early.
+    /// Writes the points from `from` into `page`, and returns how many it wrote.
+    ///
+    /// It writes as many as the page has room for and the sample has, and fewer where the file ends
+    /// early.
     ///
     /// # Errors
     ///
-    /// [`OpenSampleError::Io`] where the file is not read, and [`OpenSampleError::NotPaged`] for
-    /// a page of another format. The page is then to be cancelled.
+    /// Returns [`OpenSampleError::Io`] if the file cannot be read, and
+    /// [`OpenSampleError::NotPaged`] for a page of another format. Cancel the page then.
+    ///
+    /// # Examples
+    ///
+    /// See [`Bank::upcoming`] for an example.
     pub fn fill(
         &mut self,
         from: Samples,
@@ -479,14 +490,14 @@ impl Bank {
         kept.frames.all().is_none().then_some(kept)
     }
 
-    /// Returns how the bank is streamed, `None` for one that was loaded whole.
+    /// Returns how the bank is streamed, or `None` for one loaded whole.
     #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
     #[must_use]
     pub fn stream_settings(&self) -> Option<StreamSettings> {
         self.streamed_data().map(|streamed| streamed.settings)
     }
 
-    /// Returns the bytes of sample points the bank has in memory.
+    /// Returns how many bytes of sample points the bank has in memory.
     #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
     #[must_use]
     pub fn resident_bytes(&self) -> usize {
@@ -501,8 +512,14 @@ impl Bank {
         }
     }
 
-    /// Returns what a planner of pages needs of `sample`: the shape of its pages and the points
-    /// in memory. `None` for another bank's sample, and for one that is whole.
+    /// Returns what a planner of pages needs of `sample`: the shape of its pages and what is in
+    /// memory.
+    ///
+    /// `None` for another bank's sample, and for one that is whole.
+    ///
+    /// # Examples
+    ///
+    /// See [`upcoming`](Self::upcoming) for an example.
     #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
     #[must_use]
     pub fn paged_sample(&self, sample: SampleId) -> Option<PagedSample<'_>> {
@@ -520,8 +537,14 @@ impl Bank {
         })
     }
 
-    /// Returns the name the bank gives `sample`, `None` as
-    /// [`paged_sample`](Self::paged_sample) does.
+    /// Returns the name the bank gives `sample`, or `None` as [`paged_sample`](Self::paged_sample)
+    /// does.
+    ///
+    /// Use it to say which sample is late.
+    ///
+    /// # Examples
+    ///
+    /// See [`upcoming`](Self::upcoming) for an example.
     #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
     #[must_use]
     pub fn sample_name(&self, sample: SampleId) -> Option<&Name> {
@@ -529,9 +552,92 @@ impl Bank {
     }
 
     /// Returns the points of its sample that the voice at `head` reads in its next `ahead` output
-    /// frames, `None` where `head` is not of this bank. A release, and a change of pitch past the
-    /// rate `head` states, are not known before they happen: ask again after each block. It
-    /// allocates nothing.
+    /// frames.
+    ///
+    /// `None` if `head` is not of this bank. A release, or a change of pitch past the rate `head`
+    /// states, cannot be known before it happens, so ask again after each block. It allocates
+    /// nothing.
+    ///
+    /// # Examples
+    ///
+    /// Playing a note from disk: render, ask what comes next, load it.
+    ///
+    /// ```
+    /// # use tutti_midi1::U7;
+    /// # use tutti_midi1::channel_voice::NoteNumber;
+    /// # use std::io::Cursor;
+    /// # use tutti_soundfont::{BankLoader, Lead, Mix, Outputs, PresetBank, Strike, StreamSettings};
+    /// # use tutti_soundfont::{Voice, VoiceSettings, Window};
+    /// # let mut file = tutti_soundfont_file_testing::Bank::default();
+    /// # // A sample long enough to be left on disk.
+    /// # let points = 200_000;
+    /// # file.smpl = Some(vec![1; (points + 46) * 2]);
+    /// # file.samples[0].points = [0, points as u32, 8, 40];
+    /// # let bytes = file.bytes();
+    /// # use tutti_ump::controller_state::{ControllerState, InitialValues};
+    /// # use tutti_units::{Cents, SampleRate, Semitones};
+    /// # let channel = ControllerState::new(InitialValues {
+    /// #     volume: U7::new(127).unwrap(),
+    /// #     pan: U7::new(64).unwrap(),
+    /// #     expression: U7::new(127).unwrap(),
+    /// #     reverb_send: U7::new(0).unwrap(),
+    /// #     chorus_send: U7::new(0).unwrap(),
+    /// #     bend_range: Semitones::new(2.0),
+    /// #     modulation_range: Cents::new(50.0),
+    /// # });
+    /// use tutti_dsp_paging::{AnyPage, WindowPlanner, WindowStep};
+    /// use tutti_units::Samples;
+    ///
+    /// let settings = StreamSettings { lead: Lead::MIN, ..Default::default() };
+    /// let bank = BankLoader::streamed(move || Ok(Cursor::new(bytes.clone())), settings).run()?;
+    /// # let preset = bank.preset(PresetBank::new(0).unwrap(), U7::new(0).unwrap()).unwrap();
+    /// # let key = NoteNumber::new(60).unwrap();
+    /// # let velocity = U7::new(127).unwrap();
+    /// # let region = bank.regions(preset, key, velocity).next().unwrap();
+    /// assert!(bank.resident_bytes() < points); // far less than the whole sample
+    ///
+    /// // One window and one planner for each sample a voice plays.
+    /// let mut window = Window::new();
+    /// let mut planner = WindowPlanner::new();
+    /// let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
+    /// let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
+    /// voice.start(&bank, strike, &channel);
+    ///
+    /// // The first block comes from memory. After it, the voice says where it reads.
+    /// let mut planes = [[0.0f32; 64]; 6];
+    /// let [a, b, c, d, e, f] = &mut planes;
+    /// let out = Outputs { dry: [a, b], reverb: [c, d], chorus: [e, f] };
+    /// let windows = [&window, &window];
+    /// voice.render(&bank, windows, &channel, Cents::new(0.0), Mix::default(), out);
+    ///
+    /// // What it reads next, and so which pages to load.
+    /// let head = voice.playheads()[0].unwrap();
+    /// let spans = bank.upcoming(&head, Samples::new(40_000)).unwrap();
+    /// let paged = bank.paged_sample(head.sample).unwrap();
+    /// assert_eq!(bank.sample_name(head.sample).unwrap().as_text().to_str()?, "sample");
+    ///
+    /// // Load them, normally on another thread.
+    /// let mut source = bank.open_sample(head.sample)?;
+    /// loop {
+    ///     let mut plan = planner.plan();
+    ///     plan.want(&paged, spans.as_slice()).unwrap();
+    ///     let swap = match plan.step() {
+    ///         WindowStep::Load(loading) => {
+    ///             let from = loading.frames().start;
+    ///             let page = AnyPage::new(source.format()).unwrap();
+    ///             let Ok(mut page) = loading.fill(page) else { unreachable!() };
+    ///             assert!(source.fill(from, &mut page)?.get() > 0);
+    ///             page.send()
+    ///         }
+    ///         WindowStep::Empty(emptying) => emptying.send(),
+    ///         WindowStep::Waiting | WindowStep::Sent => break,
+    ///     };
+    ///     let answer = window.install(swap); // on the audio thread
+    ///     planner.answered(answer).unwrap(); // back on the loading thread
+    /// }
+    /// assert_eq!(voice.missing(), Samples::ZERO);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
     #[must_use]
     pub fn upcoming(&self, head: &Playhead, ahead: Samples) -> Option<TouchedSpans> {
@@ -547,14 +653,21 @@ impl Bank {
         ))
     }
 
-    /// Opens the file again, for reading the pages of `sample`. It blocks on the source and takes
-    /// no lock of the bank's, so threads can read at once.
+    /// Opens the file again, to read the pages of `sample`.
     ///
-    /// Another content of the same length is not told from the file that was loaded.
+    /// It blocks on the source and takes no lock of the bank's, so threads can read at once. Only
+    /// the length of the file is compared with the one loaded: another content of the same length
+    /// is not told apart.
     ///
     /// # Errors
     ///
-    /// [`OpenSampleError`].
+    /// Returns [`OpenSampleError::NotPaged`] if the bank pages no such sample,
+    /// [`OpenSampleError::Changed`] if the file's length differs, and [`OpenSampleError::Io`] if
+    /// the source fails.
+    ///
+    /// # Examples
+    ///
+    /// See [`upcoming`](Self::upcoming) for an example.
     #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
     pub fn open_sample(&self, sample: SampleId) -> Result<SampleFile, OpenSampleError> {
         let kept = self.paged(sample).ok_or(OpenSampleError::NotPaged)?;
