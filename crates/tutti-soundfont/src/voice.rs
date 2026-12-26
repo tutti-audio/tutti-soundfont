@@ -1,13 +1,16 @@
 //! One note sounding one region (§9.1).
 
-use crate::bank::{Bank, RegionId};
+use crate::bank::{Bank, RegionId, Source};
 use crate::channel::ChannelInputs;
 use crate::layer::{GENERATORS, Layer, NoteSources};
 use crate::pool::SamplePoints;
 use tutti_buffers::{Float, Planes, PlanesMut};
 use tutti_dsp_interpolation::{Decades, Law, Modulation, Offset};
 use tutti_dsp_oscillator::{Lfo, LfoWave};
-use tutti_dsp_sample::{Interpolation, LoopMode, ReadRate, SamplePoint, SampleReader};
+#[cfg(feature = "std")]
+use tutti_dsp_paging::PageSample;
+use tutti_dsp_paging::{LateFade, SampleId, Window};
+use tutti_dsp_sample::{Interpolation, LoopMode, ReadRate, ReaderState, SamplePoint, SampleReader};
 use tutti_dsp_section::{Svf, SvfCoefficients, SvfParts, SvfState, prewarp_clamped};
 use tutti_dsp_spatial::{PanLaw, pan_gains};
 use tutti_dsp_synthesis::{Envelope, EnvelopeCurve, EnvelopeDesign, EnvelopeStage, EnvelopeStages};
@@ -17,6 +20,8 @@ use tutti_soundfont_file::ValueGenerator as G;
 use tutti_units::{
     Amplitude, Bipolar, Cents, Db, Hz, Normalized, Pan, ReadPosition, SampleRate, Samples, Seconds,
 };
+#[cfg(feature = "std")]
+use {crate::pool::Spans, crate::streamed::Frames};
 
 /// The frames between two looks at the controls, counted from the start of the note.
 const PERIOD: usize = 64;
@@ -34,6 +39,17 @@ const FALL: EnvelopeCurve = EnvelopeCurve::db_linear(Db::new(100.0)).unwrap();
 /// The modulation envelope's attack: convex, its level linear in amplitude on a 96 dB scale
 /// (§8.1.2, generator 26, and §9.1.7).
 const CONVEX_ATTACK: Law = Law::Logarithmic(Decades::new(96.0 / 20.0).unwrap());
+
+/// Where a voice reads a sample of a streamed bank, for whoever loads the pages it reads next.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Playhead {
+    /// The sample.
+    pub sample: SampleId,
+    /// The reader, as plain data.
+    pub reader: ReaderState,
+    /// The rate it reads at now, in points of the sample for one frame of the output.
+    pub rate: ReadRate,
+}
 
 /// What a voice is made for.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -206,6 +222,9 @@ struct Part {
     /// Nothing more of it sounds. It is kept, since the right sample's gives the pitch of a
     /// pair whose left may sound on.
     ended: bool,
+    /// The sample it reads, where that is not all in memory.
+    paged: Option<SampleId>,
+    late: LateFade<1>,
 }
 
 /// The values of a layer's generators, and which of its times take none.
@@ -334,6 +353,11 @@ fn amplitude(centibels: f64) -> f64 {
 /// the volume envelope and the filter run at every frame. So the frames do not depend on how
 /// they are cut into calls of [`render`](Self::render).
 ///
+/// A sample of a streamed bank is read from what the bank keeps of it and else through the
+/// [`Window`] of its layer. A frame in neither is late: the layer slides to silence over 64 frames
+/// and fades back in over 64 once it is there ([`LateFade`]), and [`missing`](Self::missing)
+/// counts it. The note goes on, and ends when it would have.
+///
 /// Nothing is allocated after [`new`](Self::new), which allocates nothing either.
 ///
 /// A voice whose volume envelope has come down to a silent sustain has not ended: the sustain
@@ -372,6 +396,8 @@ pub struct Voice {
     frame: usize,
     /// No gain has been set, so the next is taken at once.
     fresh: bool,
+    /// The frames that were late, of every note.
+    missing: usize,
 }
 
 impl Voice {
@@ -384,6 +410,7 @@ impl Voice {
             parts: [None, None],
             frame: 0,
             fresh: true,
+            missing: 0,
         }
     }
 
@@ -435,6 +462,12 @@ impl Voice {
                 gains: [0.0; PLANES],
                 steps: [0.0; PLANES],
                 ended: false,
+                paged: match bank.source(layer) {
+                    Source::Points(_) => None,
+                    #[cfg(feature = "std")]
+                    Source::Paged(sample, _) => Some(sample),
+                },
+                late: LateFade::default(),
             });
         }
     }
@@ -593,14 +626,36 @@ impl Voice {
         Amplitude::clamped(level)
     }
 
+    /// The output frames of all its notes that had a late frame of a sample in place of it.
+    #[must_use]
+    pub fn missing(&self) -> Samples {
+        Samples::new(self.missing)
+    }
+
+    /// Where each layer reads a sample of a streamed bank that is not all in memory, the left of
+    /// a pair first: nothing for a layer that has ended, and before the first frame of a note.
+    #[must_use]
+    pub fn playheads(&self) -> [Option<Playhead>; 2] {
+        self.parts.each_ref().map(|part| {
+            let part = part.as_ref().filter(|part| !part.ended && !self.fresh)?;
+            Some(Playhead {
+                sample: part.paged?,
+                reader: part.reader.state(),
+                rate: part.speed,
+            })
+        })
+    }
+
     /// Adds the next frames to `out`.
     ///
-    /// `bank` is the one the voice started on. `pitch` is the channel's pitch, its tuning and
+    /// `bank` is the one the voice started on, and `windows` the pages of its layers' samples, a
+    /// window for each layer of a pair; a bank that was loaded whole reads neither. `pitch` is the channel's pitch, its tuning and
     /// pitch wheel together, which is why the pitch wheel's default modulator (§8.4.10) is not
     /// the voice's.
     pub fn render<F: Float>(
         &mut self,
         bank: &Bank,
+        windows: [&Window; 2],
         channel: &impl ChannelInputs,
         pitch: Cents,
         mix: Mix,
@@ -632,7 +687,8 @@ impl Voice {
                 self.control(layers, channel, pitch, mix);
             }
             let count = (PERIOD - self.frame).min(frames - done);
-            for (part, layer) in self.parts.iter_mut().zip(layers) {
+            let mut late = 0;
+            for ((part, layer), window) in self.parts.iter_mut().zip(layers).zip(windows) {
                 let Some(part) = part else {
                     continue;
                 };
@@ -640,10 +696,8 @@ impl Voice {
                 let sample = &mut sample[..count];
                 // An ended part is silent, and its modulation runs on.
                 if !part.ended {
-                    let read = match bank.points(layer) {
-                        SamplePoints::Short(points) => part.read(points, sample),
-                        SamplePoints::Wide(points) => part.read(points, sample),
-                    };
+                    let (read, replaced) = part.sound(bank, layer, window, sample);
+                    late = late.max(replaced);
                     part.ended = !read;
                 }
                 let sounding = if part.ended { &[] } else { &*sample };
@@ -663,8 +717,10 @@ impl Voice {
                 part.modulation.advance(Samples::new(count));
                 part.swell.advance(count);
                 part.vibrato.advance(count);
-                part.ended |= part.volume.is_idle() || part.reader.is_ended();
+                part.ended |=
+                    part.volume.is_idle() || (part.reader.is_ended() && !part.late.is_sliding());
             }
+            self.missing = self.missing.saturating_add(late);
             if let Some(note) = &mut self.note {
                 note.glided = note.glided.saturating_add(count as u64);
             }
@@ -811,6 +867,65 @@ impl Part {
                 &mut PlanesMut::mono(out),
             )
             .is_ok()
+    }
+}
+
+impl Part {
+    /// Reads the next `out.len()` frames of `layer`'s sample from where `bank` has it: `false`
+    /// if that is not the sample's, and how many of the frames were late.
+    fn sound<F: Float>(
+        &mut self,
+        bank: &Bank,
+        layer: &Layer,
+        window: &Window,
+        out: &mut [F],
+    ) -> (bool, usize) {
+        // A bank that is all in memory reads no window.
+        #[cfg(not(feature = "std"))]
+        let _ = window;
+        match bank.source(layer) {
+            Source::Points(SamplePoints::Short(points)) => (self.read(points, out), 0),
+            Source::Points(SamplePoints::Wide(points)) => (self.read(points, out), 0),
+            #[cfg(feature = "std")]
+            Source::Paged(id, kept) => {
+                let replaced = match kept {
+                    Frames::Short(kept) => self.read_paged(kept, window, id, out),
+                    Frames::Wide(kept) => self.read_paged(kept, window, id, out),
+                };
+                (replaced.is_some(), replaced.unwrap_or(0))
+            }
+        }
+    }
+
+    /// [`read`](Self::read) of a sample that is in memory in parts, the rest of it in `window`.
+    /// Returns how many frames were late.
+    #[cfg(feature = "std")]
+    fn read_paged<F: Float, S: PageSample + SamplePoint<F>>(
+        &mut self,
+        kept: &Spans<S>,
+        window: &Window,
+        sample: SampleId,
+        out: &mut [F],
+    ) -> Option<usize> {
+        let still = [F::default(); PERIOD];
+        let modulation = Modulation {
+            law: Offset::Linear,
+            frames: &still[..out.len()],
+        };
+        let mut missing = [false; PERIOD];
+        let missing = &mut missing[..out.len()];
+        let view = window.view(sample, kept);
+        self.reader
+            .read_from(
+                &view,
+                Interpolation::CubicHermite,
+                self.speed,
+                modulation,
+                &mut PlanesMut::mono(out),
+                missing,
+            )
+            .ok()?;
+        Some(self.late.apply([out], missing))
     }
 }
 

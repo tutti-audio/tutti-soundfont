@@ -18,6 +18,21 @@
 //! A later stream that is not mono, or at another rate than the first, makes the sample
 //! unusable ([`SampleFault`]).
 //!
+//! # Playing from disk
+//!
+//! A load made with `BankLoader::streamed` (with the `std` feature) keeps of each sample the
+//! points a note can need within [`StreamSettings::lead`] of its start, over every region that
+//! plays it, and a short loop whole. The rest comes a page at a time: the app reads where each
+//! [`Voice`] is ([`Voice::playheads`]), asks what it reads next (`Bank::upcoming`), loads those
+//! pages from the file (`Bank::open_sample`) and gives the voice a [`Window`] of them. The
+//! [`WindowPlanner`](https://docs.rs/tutti-dsp-paging) of `tutti-dsp-paging` says which. The
+//! crate starts no thread, and nothing a voice calls allocates, locks or waits.
+//!
+//! What the crate takes a note's highest pitch from, for how much of a sample stays in memory,
+//! is in the bank: its tuning, the depths of its envelope and LFOs and of its modulators, and two
+//! semitones of pitch wheel. A host that bends further or tunes higher finds the frames late,
+//! and they are counted.
+//!
 //! # Saving a preset
 //!
 //! The `serde` feature, off by default, gives `Serialize` and `Deserialize` to [`PresetBank`] and
@@ -49,6 +64,8 @@
 #![forbid(unsafe_code)]
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 mod bank;
 mod channel;
@@ -56,10 +73,14 @@ mod layer;
 mod loader;
 mod modulator;
 mod pool;
+#[cfg(feature = "std")]
+mod resident;
 mod resolve;
 #[cfg(feature = "sf3")]
 mod sf3;
 mod store;
+#[cfg(feature = "std")]
+mod streamed;
 mod voice;
 
 pub use bank::{Bank, BankError, PresetBank, PresetId, PresetInfo, Region, RegionId};
@@ -70,4 +91,11 @@ pub use pool::SamplePoints;
 #[cfg(feature = "sf3")]
 #[cfg_attr(docsrs, doc(cfg(feature = "sf3")))]
 pub use sf3::{SampleFault, UnusableSample};
-pub use voice::{Glide, Mix, Outputs, Strike, Voice, VoiceSettings};
+#[cfg(feature = "std")]
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
+pub use streamed::{OpenSampleError, ReadSeek, SampleFile, SourceError};
+pub use tutti_dsp_paging::{
+    Lead, LeadError, PagedSample, SampleId, StreamSettings, Window, WindowFilling,
+};
+pub use tutti_dsp_sample::{ReadRate, ReaderState, TouchedSpans};
+pub use voice::{Glide, Mix, Outputs, Playhead, Strike, Voice, VoiceSettings};

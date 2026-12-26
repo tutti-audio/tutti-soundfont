@@ -8,8 +8,9 @@ use alloc::vec;
 use alloc::vec::Vec;
 use tutti_dsp_sample::{Loop, LoopMode, SampleLayout};
 use tutti_soundfont_file::{
-    InstrumentGlobal, InstrumentZone, KeyRange, PcmSpan, Preset, PresetZone, SampleChannel,
-    SampleGenerators, SampleIndex, SampleMode, Sf2, ValueGenerator, ValueGenerators, VelocityRange,
+    Instrument, InstrumentGlobal, InstrumentZone, KeyRange, PcmSpan, Preset, PresetZone,
+    SampleChannel, SampleGenerators, SampleHeader, SampleIndex, SampleMode, ValueGenerator,
+    ValueGenerators, VelocityRange,
 };
 use tutti_units::Samples;
 
@@ -30,6 +31,13 @@ const TIMES: [ValueGenerator; 8] = [
 
 /// The points of one coarse address offset (§8.1.2).
 const COARSE: i64 = 32_768;
+
+/// What of a file's model the presets are laid over.
+#[derive(Clone, Copy)]
+pub(crate) struct Model<'a> {
+    pub(crate) instruments: &'a [Instrument],
+    pub(crate) samples: &'a [SampleHeader],
+}
 
 /// The first of `local` and `global` that is stated (§9.4).
 fn stated<T>(local: Option<T>, global: Option<T>) -> Option<T> {
@@ -129,7 +137,7 @@ struct Above<'a> {
 
 /// The layer of one preset zone over one instrument zone, if anything can sound.
 fn zoned(
-    sf2: &Sf2<'_>,
+    model: Model<'_>,
     stored: &[Option<Stored>],
     defaults: &[Root],
     above: &Above<'_>,
@@ -137,7 +145,7 @@ fn zoned(
     zone: &InstrumentZone,
     global: Option<&InstrumentGlobal>,
 ) -> Result<Option<Zoned>, BankError> {
-    let header = &sf2[zone.sample];
+    let header = &model.samples[zone.sample.get()];
     // A sample of an unknown type, or one in a ROM the file does not carry, has nothing to play
     // (§5.4, §10.3).
     let Some(kind) = header.kind.filter(|kind| !kind.rom) else {
@@ -267,7 +275,7 @@ fn regions(mut zones: Vec<Zoned>, out: &mut Vec<Region>) {
 
 /// Appends the regions of `preset`, in file order.
 pub(crate) fn preset(
-    sf2: &Sf2<'_>,
+    model: Model<'_>,
     stored: &[Option<Stored>],
     defaults: &[Root],
     preset: &Preset,
@@ -277,7 +285,7 @@ pub(crate) fn preset(
     // sample it cannot decode.
     let unusable = |sample: SampleIndex| matches!(stored.get(sample.get()), Some(None));
     if preset.zones.iter().any(|zone| {
-        sf2[zone.instrument]
+        model.instruments[zone.instrument.get()]
             .zones
             .iter()
             .any(|zone| unusable(zone.sample))
@@ -286,7 +294,7 @@ pub(crate) fn preset(
     }
     let global = preset.global.as_ref();
     for preset_zone in &preset.zones {
-        let instrument = &sf2[preset_zone.instrument];
+        let instrument = &model.instruments[preset_zone.instrument.get()];
         let shared = instrument.global.as_ref();
         let keys = stated(preset_zone.keys, global.and_then(|g| g.keys)).unwrap_or(KeyRange::FULL);
         let velocities = stated(preset_zone.velocities, global.and_then(|g| g.velocities))
@@ -310,7 +318,7 @@ pub(crate) fn preset(
                     .unwrap_or(VelocityRange::FULL);
                 // A preset's ranges filter the instrument's (§9.4).
                 let ranges = (keys.intersect(own)?, velocities.intersect(own_velocities)?);
-                zoned(sf2, stored, defaults, &above, ranges, zone, shared).transpose()
+                zoned(model, stored, defaults, &above, ranges, zone, shared).transpose()
             })
             .collect::<Result<_, _>>()?;
         regions(zones, out);

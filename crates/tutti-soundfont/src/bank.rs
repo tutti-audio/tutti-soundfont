@@ -2,14 +2,19 @@
 
 use crate::layer::Layer;
 use crate::modulator;
-use crate::pool::{Pool, SamplePoints};
-use crate::resolve;
+use crate::pool::{Pool, SamplePoints, Stored};
+use crate::resolve::{self, Model};
 #[cfg(feature = "sf3")]
 use crate::sf3::{self, UnusableSample};
 use crate::store::Store;
+#[cfg(feature = "std")]
+use crate::streamed::{Frames, Streamed};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
 use core::ops::Range;
+use core::sync::atomic::{AtomicUsize, Ordering};
+#[cfg(feature = "std")]
+use tutti_dsp_paging::SampleId;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_soundfont_file::{ExclusiveClass, KeyRange, Name, Sf2, VelocityRange};
@@ -86,7 +91,7 @@ pub struct PresetInfo<'a> {
 }
 
 #[derive(Debug, Clone)]
-struct Preset {
+pub(crate) struct Preset {
     name: Name,
     bank: u16,
     number: u16,
@@ -136,11 +141,42 @@ impl Region {
 /// file's bytes can be dropped, and it is shared as it is between threads.
 #[derive(Debug)]
 pub struct Bank {
-    pool: Pool,
+    pub(crate) data: Data,
+    /// Which bank this is, of all that were made.
+    instrument: u64,
     presets: Vec<Preset>,
-    regions: Vec<Region>,
+    pub(crate) regions: Vec<Region>,
     #[cfg(feature = "sf3")]
     unusable: Vec<UnusableSample>,
+}
+
+/// Where a bank's points are.
+#[derive(Debug)]
+pub(crate) enum Data {
+    /// All in one allocation.
+    Pool(Pool),
+    /// The starts of the samples in memory and the rest in the file.
+    #[cfg(feature = "std")]
+    Streamed(Box<Streamed>),
+}
+
+/// What a voice reads a layer's sample from.
+pub(crate) enum Source<'a> {
+    /// All of it is in memory.
+    Points(SamplePoints<'a>),
+    /// Parts of it are, and the rest comes through a window.
+    #[cfg(feature = "std")]
+    Paged(SampleId, &'a Frames),
+}
+
+/// The presets and regions of a bank.
+pub(crate) type Laid = (Vec<Preset>, Vec<Region>);
+
+/// A number no other bank has.
+fn number() -> u64 {
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    NEXT.try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .unwrap_or(usize::MAX) as u64
 }
 
 impl Bank {
@@ -201,15 +237,33 @@ impl Bank {
     ) -> Result<Self, BankError> {
         #[cfg(feature = "sf3")]
         store.pool.shrink();
+        let model = Model {
+            instruments: sf2.instruments(),
+            samples: sf2.samples(),
+        };
+        let laid = Self::lay(model, sf2.presets(), &store.stored)?;
+        Ok(Self::of(
+            Data::Pool(store.pool),
+            laid,
+            #[cfg(feature = "sf3")]
+            store.unusable,
+        ))
+    }
+
+    /// Lays `presets` over their instruments, on samples that are where `stored` says.
+    pub(crate) fn lay(
+        model: Model<'_>,
+        presets: &[tutti_soundfont_file::Preset],
+        stored: &[Option<Stored>],
+    ) -> Result<Laid, BankError> {
         let mut regions = Vec::new();
         let defaults = modulator::defaults();
-        let presets = sf2
-            .presets()
+        let presets = presets
             .iter()
             .map(|preset| {
                 // The parser's 16-bit zone indices bound the regions below 2^32.
                 let first = regions.len() as u32;
-                resolve::preset(sf2, &store.stored, &defaults, preset, &mut regions)?;
+                resolve::preset(model, stored, &defaults, preset, &mut regions)?;
                 Ok(Preset {
                     name: preset.name,
                     bank: preset.bank,
@@ -218,13 +272,47 @@ impl Bank {
                 })
             })
             .collect::<Result<_, BankError>>()?;
-        Ok(Self {
-            pool: store.pool,
+        Ok((presets, regions))
+    }
+
+    /// The bank of what was laid, over `data`.
+    pub(crate) fn of(
+        data: Data,
+        (presets, regions): Laid,
+        #[cfg(feature = "sf3")] unusable: Vec<UnusableSample>,
+    ) -> Self {
+        Self {
+            data,
+            instrument: number(),
             presets,
             regions,
             #[cfg(feature = "sf3")]
-            unusable: store.unusable,
-        })
+            unusable,
+        }
+    }
+
+    /// Which bank this is: no two that are made in one program have the same number. It tells
+    /// the [`SampleId`]s of banks apart.
+    #[must_use]
+    pub fn instrument(&self) -> u64 {
+        self.instrument
+    }
+
+    /// What `layer`'s sample is read from.
+    #[inline]
+    pub(crate) fn source(&self, layer: &Layer) -> Source<'_> {
+        match &self.data {
+            Data::Pool(pool) => Source::Points(pool.get(layer.view.clone())),
+            #[cfg(feature = "std")]
+            Data::Streamed(streamed) => {
+                let sample = SampleId {
+                    instrument: self.instrument,
+                    // A sample index is 16 bits.
+                    sample: layer.sample.get() as u32,
+                };
+                streamed.source(sample)
+            }
+        }
     }
 
     /// The compressed samples that could not be decoded, in file order. A preset that uses one of
@@ -298,9 +386,14 @@ impl Bank {
         (usize::try_from(id).is_ok_and(|id| id < self.regions.len())).then_some(RegionId(id))
     }
 
-    /// The points `layer` is read from. Its [`layout`](Layer::layout) is over exactly these.
+    /// The points `layer` is read from, its [`layout`](Layer::layout) over exactly these:
+    /// `None` where a streamed bank keeps only parts of them in memory.
     #[must_use]
-    pub fn points(&self, layer: &Layer) -> SamplePoints<'_> {
-        self.pool.get(layer.view.clone())
+    pub fn points(&self, layer: &Layer) -> Option<SamplePoints<'_>> {
+        match self.source(layer) {
+            Source::Points(points) => Some(points),
+            #[cfg(feature = "std")]
+            Source::Paged(..) => None,
+        }
     }
 }

@@ -24,8 +24,9 @@ of the table that is not at its crate's level.
 | 1 | [`tutti-soundfont`](crates/tutti-soundfont) | What a bank sounds: its regions, modulators and voice. Graph-free. `no_std`. |
 
 Both crates build for `thumbv7em-none-eabihf`, a target with no 64-bit atomics and no std, with `sf3` and without it. CI checks it.
-The `std` feature of `tutti-soundfont-file`, off by default, is the one that needs std: it adds the
-doors over `std::io`. Its `sf3` feature, off by default too, encodes samples as Ogg Vorbis and
+Each crate's `std` feature, off by default, is the one that needs std: it adds what reads over
+`std::io`, `Bank::read` and `Bank::write` in the file crate and the streamed load in
+`tutti-soundfont`. Its `sf3` feature, off by default too, encodes samples as Ogg Vorbis and
 needs no std.
 
 ## The specification

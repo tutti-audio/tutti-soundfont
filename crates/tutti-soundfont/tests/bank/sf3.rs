@@ -87,8 +87,8 @@ fn points(bank: &Bank, number: u16) -> &[i16] {
         .next()
         .expect("a region");
     match bank.points(&bank.region(region).layers()[0]) {
-        SamplePoints::Short(points) => points,
-        SamplePoints::Wide(_) => panic!("16-bit points"),
+        Some(SamplePoints::Short(points)) => points,
+        _ => panic!("16-bit points"),
     }
 }
 
@@ -137,7 +137,7 @@ fn the_points_are_the_decoded_values_in_the_pools_format() {
     file.sm24 = Some(vec![0; low + low % 2]);
     let wide = load(&file);
     let layer = layer(&wide);
-    let SamplePoints::Wide(points) = wide.points(&layer) else {
+    let Some(SamplePoints::Wide(points)) = wide.points(&layer) else {
         panic!("24-bit points");
     };
     let expected: Vec<I24> = values.iter().map(|v| v.convert_to()).collect();

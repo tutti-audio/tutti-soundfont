@@ -157,6 +157,28 @@ pub(crate) fn flatten(roots: &[Root]) -> Box<[Node]> {
     out.into_boxed_slice()
 }
 
+/// How far the modulators of `nodes` can raise the pitch, in cents, with `apart` keys between
+/// the note's and the sample's: each at the full of its sources.
+#[cfg(feature = "std")]
+pub(crate) fn pitch_reach(nodes: &[Node], apart: f64) -> f64 {
+    nodes
+        .iter()
+        .filter(|node| node.depth == 0)
+        .map(|node| {
+            let cents = match node.destination {
+                ValueGenerator::CoarseTune => 100.0,
+                ValueGenerator::ScaleTuning => apart.max(-apart),
+                ValueGenerator::FineTune
+                | ValueGenerator::ModEnvToPitch
+                | ValueGenerator::ModLfoToPitch
+                | ValueGenerator::VibLfoToPitch => 1.0,
+                _ => 0.0,
+            };
+            f64::from(node.amount.unsigned_abs()) * cents
+        })
+        .sum()
+}
+
 /// Adds what each modulator of `nodes` gives to its generator in `values`.
 pub(crate) fn evaluate(
     nodes: &[Node],

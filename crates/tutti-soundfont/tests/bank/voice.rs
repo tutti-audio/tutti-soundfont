@@ -7,7 +7,7 @@ use core::f64::consts::PI;
 use assert_no_alloc::assert_no_alloc;
 use tutti_midi1::U14;
 use tutti_midi1::parameter_number::Nrpn;
-use tutti_soundfont::{Bank, Glide, Mix, Outputs, RegionId, Strike, Voice, VoiceSettings};
+use tutti_soundfont::{Bank, Glide, Mix, Outputs, RegionId, Strike, Voice, VoiceSettings, Window};
 use tutti_soundfont_file_testing::{Generator, Sample, amount, zone};
 use tutti_ump::controller_state::ControllerState;
 use tutti_ump::midi2::ControlValue;
@@ -132,7 +132,14 @@ fn render_with(
         reverb: [c, d],
         chorus: [e, f],
     };
-    voice.render(bank, channel, Cents::new(pitch), mix, out);
+    voice.render(
+        bank,
+        [&Window::new(); 2],
+        channel,
+        Cents::new(pitch),
+        mix,
+        out,
+    );
     planes
 }
 
@@ -1267,6 +1274,7 @@ fn a_voice_does_not_allocate() {
         vibrato_delay: Samples::new(added),
         ..Mix::default()
     };
+    let window = Window::new();
     assert_no_alloc(|| {
         voice.start(&bank, struck, &channel);
         for block in 0..20 {
@@ -1277,7 +1285,7 @@ fn a_voice_does_not_allocate() {
                 chorus: [e, f],
             };
             let mix = later(if block < 4 { 4_000 } else { 8_000 });
-            voice.render(&bank, &channel, Cents::new(0.0), mix, out);
+            voice.render(&bank, [&window; 2], &channel, Cents::new(0.0), mix, out);
             if block == 0 {
                 // In its decay, 6 dB down, above the sustain of 10: the pedal catches it.
                 voice.release();

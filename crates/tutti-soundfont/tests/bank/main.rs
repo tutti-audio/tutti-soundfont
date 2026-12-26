@@ -5,6 +5,8 @@ mod loader;
 mod modulators;
 #[cfg(feature = "sf3")]
 mod sf3;
+#[cfg(feature = "std")]
+mod streamed;
 mod voice;
 
 #[global_allocator]
@@ -365,7 +367,9 @@ fn an_offset_past_the_sample_stops_at_its_edge() {
     let bank = load(&sampled(header, 1000, generators));
     let layer = layer(&bank);
     assert_eq!(played(&layer), (0, 146, None, "none"));
-    assert!(matches!(bank.points(&layer), SamplePoints::Short(points) if points.len() == 146));
+    assert!(
+        matches!(bank.points(&layer), Some(SamplePoints::Short(points)) if points.len() == 146)
+    );
 }
 
 /// Spec: sf2/8.1#21
@@ -452,7 +456,7 @@ fn low_bytes_make_the_points_24_bits() {
     );
     file.sm24 = Some(vec![0x56; 94]);
     let bank = load(&file);
-    let SamplePoints::Wide(points) = bank.points(&layer(&bank)) else {
+    let Some(SamplePoints::Wide(points)) = bank.points(&layer(&bank)) else {
         panic!("24-bit points");
     };
     assert_eq!(points[0].to_le_bytes(), [0x56, 0x34, 0x12]);

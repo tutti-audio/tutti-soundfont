@@ -15,11 +15,14 @@ exclude = ["tests/"]
 workspace = true
 
 [features]
+# A bank that keeps only the starts of its samples in memory and reads the rest from its file as it
+# plays: `BankLoader::streamed`, over `std::io`.
+std = ["tutti-soundfont-file/std"]
 # Decodes the compressed samples of version 3 (SF3) banks, stored as Ogg Vorbis.
 sf3 = ["dep:tutti-vorbis"]
 # `Serialize` and `Deserialize` of `PresetBank`, with `tutti-midi1`'s for the program number saved
 # beside it. Off by default, and it enables no `std`.
-serde = ["dep:serde", "tutti-midi1/serde"]
+serde = ["dep:serde", "tutti-midi1/serde", "tutti-dsp-paging/serde"]
 
 [dependencies]
 # `Serialize` and `Deserialize`, behind the `serde` feature.
@@ -28,6 +31,8 @@ thiserror = { workspace = true }
 tutti-buffers = { workspace = true }
 tutti-dsp-interpolation = { workspace = true }
 tutti-dsp-oscillator = { workspace = true }
+# The pages of a sample that is not all in memory, and the settings of such an instrument.
+tutti-dsp-paging = { workspace = true }
 tutti-dsp-sample = { workspace = true }
 tutti-dsp-section = { workspace = true }
 tutti-dsp-spatial = { workspace = true }

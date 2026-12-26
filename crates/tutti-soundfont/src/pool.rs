@@ -3,9 +3,14 @@
 use alloc::vec::Vec;
 use core::ops::Range;
 use tutti_buffers::I24;
-#[cfg(feature = "sf3")]
+#[cfg(any(feature = "std", feature = "sf3"))]
 use tutti_buffers::Sample;
 use tutti_soundfont_file::{PcmSpan, SampleData};
+#[cfg(feature = "std")]
+use {
+    alloc::boxed::Box, tutti_buffers::ChannelCount, tutti_dsp_sample::FrameAccess,
+    tutti_units::Samples,
+};
 
 /// The zero points that follow every sample (§6.1), which a sample's view takes with it.
 pub(crate) const GUARD: u64 = 46;
@@ -53,6 +58,15 @@ impl Pool {
         }
     }
 
+    /// The bytes the points take.
+    #[cfg(feature = "std")]
+    pub(crate) fn bytes(&self) -> usize {
+        match self {
+            Self::Points(points) => size_of_val(points.as_slice()),
+            Self::Wide(points) => size_of_val(points.as_slice()),
+        }
+    }
+
     pub(crate) fn len(&self) -> usize {
         match self {
             Self::Points(points) => points.len(),
@@ -65,6 +79,61 @@ impl Pool {
             Self::Points(points) => SamplePoints::Short(points.get(view).unwrap_or_default()),
             Self::Wide(points) => SamplePoints::Wide(points.get(view).unwrap_or_default()),
         }
+    }
+}
+
+/// The spans of one sample that a streamed bank keeps in memory: a [`FrameAccess`] that answers
+/// `None` for the rest.
+#[cfg(feature = "std")]
+#[derive(Debug)]
+pub(crate) struct Spans<S> {
+    /// The points of the whole sample.
+    pub(crate) length: usize,
+    /// Each with the point it starts at, in order and apart.
+    pub(crate) spans: Vec<(usize, Box<[S]>)>,
+}
+
+#[cfg(feature = "std")]
+impl<S> Spans<S> {
+    /// All of the sample, where all of it is here.
+    pub(crate) fn all(&self) -> Option<&[S]> {
+        match self.spans.as_slice() {
+            [(0, points)] if points.len() == self.length => Some(points),
+            _ => None,
+        }
+    }
+
+    /// The span that has `frame`, from that frame on.
+    #[inline]
+    fn from(&self, frame: usize) -> Option<&[S]> {
+        let after = self.spans.partition_point(|&(start, _)| start <= frame);
+        let (start, points) = self.spans.get(after.checked_sub(1)?)?;
+        points.get(frame - start..).filter(|rest| !rest.is_empty())
+    }
+}
+
+#[cfg(feature = "std")]
+impl<S: Sample> FrameAccess for Spans<S> {
+    type Sample = S;
+
+    #[inline]
+    fn frames(&self) -> Samples {
+        Samples::new(self.length)
+    }
+
+    #[inline]
+    fn channels(&self) -> ChannelCount {
+        ChannelCount::MONO
+    }
+
+    #[inline]
+    fn get(&self, _channel: usize, frame: usize) -> Option<S> {
+        self.from(frame)?.first().copied()
+    }
+
+    #[inline]
+    fn frames_from(&self, _channel: usize, frame: usize) -> Option<&[S]> {
+        self.from(frame)
     }
 }
 

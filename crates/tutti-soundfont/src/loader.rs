@@ -7,6 +7,12 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::ops::ControlFlow;
 use tutti_soundfont_file::ParseError;
+#[cfg(feature = "std")]
+use {
+    crate::streamed::{self, Residence, SourceError, Stream},
+    std::io,
+    tutti_dsp_paging::StreamSettings,
+};
 #[cfg(feature = "sf3")]
 use {
     crate::{sf3, store},
@@ -24,6 +30,11 @@ pub enum LoadError {
     /// The file was read, and no bank can be made of it.
     #[error(transparent)]
     Bank(#[from] BankError),
+    /// The source of a streamed load was not read.
+    #[cfg(feature = "std")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
+    #[error("the bank's source was not read")]
+    Source(#[source] SourceError),
 }
 
 /// A [`Bank`] being made from a file's bytes a step at a time: a value that does nothing until
@@ -61,6 +72,9 @@ pub struct BankLoader {
     state: State,
     samples: Option<usize>,
     samples_decoded: usize,
+    /// The source of a load that leaves the samples in it.
+    #[cfg(feature = "std")]
+    stream: Option<Stream>,
 }
 
 /// Where a load is.
@@ -68,6 +82,9 @@ enum State {
     /// The bytes have not been read.
     Unread,
     Reading(Box<Reading>),
+    /// The starts of a streamed bank's samples are being read, a sample a step.
+    #[cfg(feature = "std")]
+    Residing(Box<Residence>),
     Loaded(Box<Bank>),
     Failed(LoadError),
 }
@@ -140,6 +157,35 @@ impl BankLoader {
             state: State::Unread,
             samples: None,
             samples_decoded: 0,
+            #[cfg(feature = "std")]
+            stream: None,
+        }
+    }
+
+    /// Creates a loader of a streamed bank: the start of each sample stays in memory, as much as
+    /// a note can need in `settings.lead`, and the bank keeps `source` to read the rest from
+    /// while it plays ([`Bank::open_sample`]). `source` opens the file again at each call, so
+    /// that threads can read it at once. Nothing is read yet.
+    ///
+    /// A sample that paging would save nothing of is kept whole. A version 3 bank with a
+    /// compressed sample is read and decoded whole, as [`new`](Self::new) does it: it is not
+    /// streamed, and [`into_parts`](Self::into_parts) gives the bytes. A streamed bank is made of
+    /// the same records as a whole one and sounds as it does, but for a page that is late.
+    ///
+    /// A step reads the records, or one sample's start.
+    #[cfg(feature = "std")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
+    #[must_use]
+    pub fn streamed<R>(
+        source: impl Fn() -> io::Result<R> + Send + Sync + 'static,
+        settings: StreamSettings,
+    ) -> Self
+    where
+        R: io::Read + io::Seek + Send + 'static,
+    {
+        Self {
+            stream: Some(Stream::new(source, settings)),
+            ..Self::new(Vec::new())
         }
     }
 
@@ -172,7 +218,18 @@ impl BankLoader {
         let step = match &mut self.state {
             State::Loaded(_) => return Ok(ControlFlow::Break(())),
             State::Failed(error) => return Err(error.clone()),
+            #[cfg(feature = "std")]
+            State::Unread if self.stream.is_some() => self.open(),
             State::Unread => self.read(),
+            #[cfg(feature = "std")]
+            State::Residing(residence) => match residence.step() {
+                Ok(Some(bank)) => {
+                    self.state = State::Loaded(Box::new(bank));
+                    Ok(())
+                }
+                Ok(None) => Ok(()),
+                Err(error) => Err(LoadError::Source(SourceError::new(error))),
+            },
             #[cfg(feature = "sf3")]
             State::Reading(reading) if reading.next() < reading.headers.len() => {
                 self.samples_decoded += usize::from(reading.add(&self.bytes));
@@ -215,6 +272,23 @@ impl BankLoader {
             _ => None,
         };
         (bank, self.bytes)
+    }
+
+    /// Reads the records of a streamed bank. A bank with a compressed sample is read whole
+    /// instead, and goes on as one that is not streamed.
+    #[cfg(feature = "std")]
+    fn open(&mut self) -> Result<(), LoadError> {
+        let Some(stream) = self.stream.take() else {
+            return Ok(());
+        };
+        match streamed::open(stream)? {
+            streamed::Opened::Paged(residence) => {
+                self.samples = Some(0);
+                self.state = State::Residing(residence);
+            }
+            streamed::Opened::Whole(bytes) => self.bytes = bytes,
+        }
+        Ok(())
     }
 
     /// Reads the file and makes its store.
