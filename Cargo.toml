@@ -49,6 +49,10 @@ thiserror = { version = "2", default-features = false }
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d6119cf191ae0a56c231fbc5d53cfbbc54246f5c", version = "0.1.0", default-features = false }
 # The concave and convex curves.
 tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "084cf4f64936fa1de08f75478ec80c42f08d0ddf", version = "0.1.0" }
+# `Serialize` and `Deserialize` behind the opt-in `serde` feature; `alloc` keeps the crate `no_std`.
+serde = { version = "1.0.230", default-features = false, features = ["derive", "alloc"] }
+# The round trip of the `serde` feature's tests; a dev-dependency only.
+serde_json = "1.0.100"
 # The allocation gate of the voice's tests.
 assert_no_alloc = { version = "1.1.2", default-features = false }
 # The LFOs, filter, pan and envelopes of a voice.

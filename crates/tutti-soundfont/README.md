@@ -13,6 +13,9 @@ endorsed by E-mu Systems or Creative Technology.
 Vorbis streams, with [`tutti-vorbis`](https://github.com/tutti-audio/tutti-audio-formats), when a
 bank is made. Without it such a bank is refused.
 
+`serde` (off by default) gives `Serialize` and `Deserialize` to `PresetBank` and to the MIDI
+values of `tutti-midi1`, so an app saves a preset as its bank and program numbers.
+
 ## Loading
 
 `Bank::new` makes a bank in one call. `BankLoader` makes the same bank from a file's bytes a step

@@ -18,6 +18,11 @@
 //! A later stream that is not mono, or at another rate than the first, makes the sample
 //! unusable ([`SampleFault`]).
 //!
+//! # Saving a preset
+//!
+//! The `serde` feature, off by default, gives `Serialize` and `Deserialize` to [`PresetBank`] and
+//! to the MIDI values of `tutti-midi1`, so an app saves a preset as its bank and program numbers.
+//!
 //! # Modulators
 //!
 //! [`Layer::value`] is a generator's value for one note: the amounts of the zones, the

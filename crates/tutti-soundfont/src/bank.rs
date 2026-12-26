@@ -17,6 +17,10 @@ use tutti_units::Unit;
 
 /// A bank number a MIDI message can name, or 128, the percussion bank (§7.2).
 ///
+/// With the `serde` feature it reads and writes as its number, and one past 128 is refused. An
+/// app saves it with the program number, and [`Bank::preset`] finds the preset again;
+/// a [`PresetId`] belongs to the one [`Bank`] it came from and is not saved.
+///
 /// ```
 /// use tutti_soundfont::PresetBank;
 ///
@@ -24,7 +28,7 @@ use tutti_units::Unit;
 /// assert_eq!(PresetBank::new(129), None);
 /// ```
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Unit)]
-#[unit(range(min = 0, max = 128))]
+#[unit(range(min = 0, max = 128), Serde(feature = "serde"))]
 pub struct PresetBank(u8);
 
 impl PresetBank {

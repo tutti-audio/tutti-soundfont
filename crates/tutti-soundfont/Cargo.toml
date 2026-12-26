@@ -17,8 +17,13 @@ workspace = true
 [features]
 # Decodes the compressed samples of version 3 (SF3) banks, stored as Ogg Vorbis.
 sf3 = ["dep:tutti-vorbis"]
+# `Serialize` and `Deserialize` of `PresetBank`, with `tutti-midi1`'s for the program number saved
+# beside it. Off by default, and it enables no `std`.
+serde = ["dep:serde", "tutti-midi1/serde"]
 
 [dependencies]
+# `Serialize` and `Deserialize`, behind the `serde` feature.
+serde = { workspace = true, optional = true }
 thiserror = { workspace = true }
 tutti-buffers = { workspace = true }
 tutti-dsp-interpolation = { workspace = true }
@@ -34,6 +39,8 @@ tutti-units = { workspace = true }
 tutti-vorbis = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The `serde` feature's round trip.
+serde_json = { workspace = true }
 assert_no_alloc = { workspace = true }
 tutti-soundfont-file-testing = { workspace = true }
 
