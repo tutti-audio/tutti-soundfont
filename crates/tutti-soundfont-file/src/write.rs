@@ -41,7 +41,9 @@ const SAMPLE_ID: usize = 53;
 /// The number of operators §8.1.3 lists, `endOper` included.
 const OPERATORS: usize = 61;
 
-/// Why a [`Bank`] cannot be written as it stands. Nothing is written.
+/// Why a [`Bank`] cannot be written as it stands.
+///
+/// Nothing is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum EncodeError {
@@ -606,8 +608,8 @@ impl Bank {
         (mono, mixed)
     }
 
-    /// Each instrument in which one note could sound a stereo pair twice, with the side (§7.10): two
-    /// zones of one side of it with a key and a velocity in common. A zone's ranges are its
+    /// Each instrument in which one note could sound a stereo pair twice, with the side (§7.10):
+    /// two zones of one side of it with a key and a velocity in common. A zone's ranges are its
     /// own, or its global zone's, or everything.
     fn pairs_twice(&self, mono: &BTreeSet<usize>) -> Vec<(InstrumentIndex, SampleIndex)> {
         let mut twice = Vec::new();
@@ -853,36 +855,65 @@ impl Bank {
         Ok(plan)
     }
 
-    /// The bytes of the bank as a file: version 2.04, or version 3.4 when a sample is a
-    /// [`Stream`]. The same bank gives the same bytes.
+    /// Returns the bank as the bytes of a file, and lists what the file states otherwise.
     ///
-    /// Every header of the file meets the minimum lengths of §7.10. A sample no zone loops whose
-    /// header loop breaks them is written with a loop 8 points in from each end, its audio
-    /// unchanged, and listed as [`Change::LoopRewritten`]. A zone loops a sample when its
-    /// `sampleModes` says so, and plays the header's loop moved by its loop offsets.
-    /// What is refused for a sample's lengths, [`repair`](Self::repair) can add points to.
+    /// The file is version 2.04, or version 3.4 when a sample is a [`Stream`]. The same bank gives
+    /// the same bytes.
     ///
-    /// A stereo pair that some instrument has one side of and none has both of is written as two
-    /// mono samples, listed as [`Change::Unlinked`]: nothing plays it as a pair.
+    /// # What is rewritten
     ///
-    /// Presets, instruments and samples each have names of their own in the file: the later of two
-    /// with one name is cut to fit and ends in `~2`, or the next number that is free. Of presets
-    /// with one bank and number the first keeps them, as the active one (§7.2), and a later one
-    /// is written with a bank and number no preset has, its own number in the highest free bank
-    /// where it can be (bank 128 stays 128). One that no MIDI message can name is given another
-    /// that none can. Each is listed as a [`Change`], and the bank is as it was.
+    /// Where a rule is a requirement, a file never breaks it. Where it can be met without changing
+    /// any sound, it is, and listed as a [`Change`]; the bank stays as it was.
     ///
-    /// Three recommendations that no header rewrite meets without changing what is sounded are
-    /// listed and the bank written as it is: [`Change::LoopUnmatched`], [`Change::PairSplit`] and
-    /// [`Change::PairTwice`]. The specification lets names two things share stay as read (§7.2,
-    /// §7.6, §7.10), and these are treated the same. A requirement is not: what breaks one is
-    /// refused (see Errors), or rewritten as above where no sound changes.
+    /// - A loop that breaks the minimum lengths of §7.10, on a sample no zone loops, is written 8
+    ///   points in from each end ([`Change::LoopRewritten`]). A zone loops a sample when its
+    ///   `sampleModes` says so.
+    /// - A stereo pair that instruments only ever use one side of is written as two mono samples
+    ///   ([`Change::Unlinked`]).
+    /// - Of two presets, instruments or samples with one name, the later is cut to fit and ends in
+    ///   `~2`, or the next free number.
+    /// - Of two presets with one bank and number, the first keeps them, as the active one (§7.2). The
+    ///   later one gets its own number in the highest free bank where it can; bank 128 stays 128. One no
+    ///   MIDI message can name gets another such place.
+    ///
+    /// Three recommendations cannot be met without changing the sound. The bank is written as it is
+    /// and each is listed: [`Change::LoopUnmatched`], [`Change::PairSplit`] and
+    /// [`Change::PairTwice`].
     ///
     /// # Errors
     ///
-    /// An [`EncodeError`] for a bank with a sample under 48 points, or a zone that loops a sample
-    /// whose header loop or whose offset loop breaks the minimum lengths; or one that has no
-    /// preset or instrument, or is too large for the file's counts and sizes.
+    /// Returns an [`EncodeError`] for any of these:
+    ///
+    /// - A sample under 48 points.
+    /// - A zone that loops a sample whose loop, from the header or the zone's offsets, breaks the
+    ///   minimum lengths. [`repair`](Self::repair) can add the points.
+    /// - No preset or no instrument.
+    /// - A bank too large for the file's counts and sizes.
+    ///
+    /// # Examples
+    ///
+    /// An empty bank cannot be written:
+    ///
+    /// ```
+    /// use tutti_soundfont_file::{Bank, EncodeError, InfoText};
+    ///
+    /// let bank = Bank::new(InfoText::new("Empty")?);
+    /// assert_eq!(bank.to_vec().unwrap_err(), EncodeError::NoPreset);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// One that was read writes back with nothing to report:
+    ///
+    /// ```
+    /// # use tutti_soundfont_file::{Bank, InfoText, parse};
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// // A bank of one preset, one instrument and one sample of 48 points.
+    /// # let (mut bank, _) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("test")?);
+    /// let (file, changes) = bank.to_vec()?;
+    /// assert!(changes.is_empty());
+    /// assert_eq!(parse(&file)?.presets().len(), 1);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn to_vec(&self) -> Result<(Vec<u8>, Vec<Change>), EncodeError> {
         let plan = self.plan()?;
         let length = usize::try_from(plan.file_size()).map_err(|_| EncodeError::TooLarge)?;

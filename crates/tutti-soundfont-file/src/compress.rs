@@ -14,17 +14,35 @@ const SHORT_SCALE: f32 = 32_768.0;
 const WIDE_SCALE: f32 = 8_388_608.0;
 
 impl Pcm {
-    /// The sample encoded at `quality` as a mono Ogg Vorbis [`Stream`], with this sample's
-    /// loop. Put it in [`Content::Stream`](crate::Content::Stream) to have a bank write it
-    /// compressed. `rate` is the sample's, which the encoder takes to choose what may be lost.
+    /// Encodes the sample at `quality` as a mono Ogg Vorbis [`Stream`], with this sample's loop.
     ///
-    /// The points are encoded as they are read, those forced around a loop included, each of
-    /// 16 or 24 bits without loss as a value from -1 to 1. The stream decodes to as many points
-    /// as were encoded, close to them and not equal: the points around the two ends of the loop
-    /// are no longer identical (§6.3), and the step across the loop can be heard as a click.
-    /// It tends to grow as `quality` falls; for a low tone, whose own steps are small, it can be
-    /// several times the largest of them even at the default quality. Set the loop with [`looped`](Self::looped) before compressing, since a stream's audio
-    /// cannot be changed.
+    /// Put it in [`Content::Stream`](crate::Content::Stream) to have a bank write it compressed.
+    /// `rate` is the sample's, which the encoder uses to choose what may be lost.
+    ///
+    /// Set the loop with [`looped`](Self::looped) first, since a stream's audio cannot be changed.
+    ///
+    /// # What is lost
+    ///
+    /// The stream decodes to as many points as were encoded, close to them but not equal. So the
+    /// points around the two ends of the loop are no longer identical (§6.3), and the step across
+    /// the loop can be heard as a click. It tends to grow as `quality` falls. For a low tone, whose
+    /// own steps are small, it can be several times the largest of them even at the default
+    /// quality.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_soundfont_file::{Pcm, Quality, SampleHz};
+    ///
+    /// let points: Vec<i16> = (0..4410).map(|n| if n % 100 < 50 { 8000 } else { -8000 }).collect();
+    /// let pcm = Pcm::new(points)?.looped(100..4300)?;
+    /// let stream = pcm.compress(SampleHz::new(44_100).unwrap(), Quality::default());
+    ///
+    /// assert!(stream.bytes().starts_with(b"OggS"));
+    /// assert_eq!(stream.length(), 4410);
+    /// assert_eq!(stream.loop_range(), 100..4300);
+    /// # Ok::<(), tutti_soundfont_file::SampleFault>(())
+    /// ```
     #[must_use]
     #[cfg_attr(docsrs, doc(cfg(feature = "sf3")))]
     pub fn compress(&self, rate: SampleHz, quality: Quality) -> Stream {

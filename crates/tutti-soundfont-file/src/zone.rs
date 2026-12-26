@@ -18,8 +18,10 @@ const KEY_RANGE: u16 = 43;
 const VELOCITY_RANGE: u16 = 44;
 const SAMPLE_ID: u16 = 53;
 
-/// The index of an instrument in [`Sf2::instruments`](crate::Sf2::instruments), or in a
-/// [`Bank`](crate::Bank). Only they make one, so it names an instrument of the one it came from.
+/// The place of an instrument in [`Sf2::instruments`](crate::Sf2::instruments), or in a
+/// [`Bank`](crate::Bank).
+///
+/// Only those make one, so it names an instrument of the one it came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct InstrumentIndex(u16);
 
@@ -41,8 +43,9 @@ impl From<InstrumentIndex> for usize {
     }
 }
 
-/// The index of a header in [`Sf2::samples`](crate::Sf2::samples), or of a sample in a
-/// [`Bank`](crate::Bank). Only they make one, so it names a sample of the one it came from.
+/// The place of a sample in [`Sf2::samples`](crate::Sf2::samples), or in a [`Bank`](crate::Bank).
+///
+/// Only those make one, so it names a sample of the one it came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SampleIndex(u16);
 
@@ -64,16 +67,22 @@ impl From<SampleIndex> for usize {
     }
 }
 
-/// A preset (`sfPresetHeader`, §7.2).
+/// A sound a player picks by bank number and program number (§7.2).
+///
+/// It is a list of zones, each playing one instrument. See [the crate's quick
+/// start](crate#quick-start) for an example.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Preset {
     /// The name.
     pub name: Name,
-    /// `wPreset`, the MIDI program number. A preset numbered above 127 is kept and cannot be
-    /// played.
+    /// The MIDI program number.
+    ///
+    /// A preset numbered above 127 is kept and cannot be played.
     pub number: u16,
-    /// `wBank`: a MIDI bank number, or 128 for percussion. A preset of a higher bank is kept and
-    /// cannot be played. Of two presets with one bank and number, the first is the active one.
+    /// The MIDI bank number, or 128 for percussion.
+    ///
+    /// A preset of a higher bank is kept and cannot be played. Of two presets with one bank and
+    /// number, the first is the active one.
     pub bank: u16,
     /// `dwLibrary`, reserved, as read.
     pub library: u32,
@@ -88,7 +97,18 @@ pub struct Preset {
 }
 
 impl Preset {
-    /// A preset with no zone yet, its three reserved words zero (§7.2).
+    /// Creates a preset with no zone yet, its three reserved words zero (§7.2).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_soundfont_file::{Name, Preset};
+    ///
+    /// let kit = Preset::new(Name::new("Kit")?, 0, 128); // program 0 of the percussion bank
+    /// assert!(kit.zones.is_empty());
+    /// assert_eq!((kit.number, kit.bank), (0, 128));
+    /// # Ok::<(), tutti_soundfont_file::TextError>(())
+    /// ```
     #[must_use]
     pub fn new(name: Name, number: u16, bank: u16) -> Self {
         Self {
@@ -104,7 +124,9 @@ impl Preset {
     }
 }
 
-/// What a preset's global zone states, for each of its zones that does not state its own.
+/// The settings a preset shares among its zones.
+///
+/// A zone that states its own value uses that one in place of this.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresetGlobal {
     /// `keyRange`.
@@ -117,12 +139,13 @@ pub struct PresetGlobal {
     pub modulators: Vec<Modulator>,
 }
 
-/// A preset zone: one instrument over a range of keys and velocities.
+/// One rule of a preset: an instrument, for a range of keys and velocities.
 ///
-/// The first zone of a preset is its global zone when the preset has other zones too and the
-/// first one states no `instrument` generator (§7.3). A zone
-/// with an `instrument` generator that other generators follow is not global: they are ignored,
-/// which leaves it last.
+/// Its settings are *added* to the instrument's.
+///
+/// The first zone of a preset is its global zone when the preset has other zones and the first one
+/// names no instrument (§7.3). A zone that names an instrument, with other generators after it, is
+/// not global: those after it are ignored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresetZone {
     /// `keyRange`.
@@ -137,8 +160,10 @@ pub struct PresetZone {
     pub instrument: InstrumentIndex,
 }
 
-/// An instrument (`sfInst`, §7.6). One with no zone is listed as
-/// [`Ignored::ZonelessInstrument`].
+/// Samples spread over the keyboard and velocities, as a list of zones (§7.6).
+///
+/// One with no zone is listed as [`Ignored::ZonelessInstrument`]. See [the crate's quick
+/// start](crate#quick-start) for an example.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instrument {
     /// The name.
@@ -149,7 +174,9 @@ pub struct Instrument {
     pub zones: Vec<InstrumentZone>,
 }
 
-/// What an instrument's global zone states, for each of its zones that does not state its own.
+/// The settings an instrument shares among its zones.
+///
+/// A zone that states its own value uses that one in place of this.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstrumentGlobal {
     /// `keyRange`.
@@ -164,7 +191,31 @@ pub struct InstrumentGlobal {
     pub modulators: Vec<Modulator>,
 }
 
-/// An instrument zone: one sample over a range of keys and velocities.
+/// One rule of an instrument: a sample, for a range of keys and velocities.
+///
+/// Its settings *replace* the format's defaults.
+///
+/// # Examples
+///
+/// Split the keyboard between two samples. Here `low` and `high` are two of a
+/// [`Bank`](crate::Bank)'s samples:
+///
+/// ```
+/// use tutti_midi1::channel_voice::NoteNumber;
+/// use tutti_soundfont_file::{InstrumentZone, KeyRange, SampleIndex};
+///
+/// fn split(low: SampleIndex, high: SampleIndex) -> [InstrumentZone; 2] {
+///     let key = |n| NoteNumber::new(n).unwrap();
+///     [(0, 59, low), (60, 127, high)].map(|(from, to, sample)| InstrumentZone {
+///         keys: KeyRange::new(key(from), key(to)),
+///         velocities: None,
+///         generators: Default::default(),
+///         sample_generators: Default::default(),
+///         modulators: Vec::new(),
+///         sample,
+///     })
+/// }
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InstrumentZone {
     /// `keyRange`.

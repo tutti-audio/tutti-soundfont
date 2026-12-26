@@ -16,8 +16,9 @@ use alloc::vec::Vec;
 /// terminal record too.
 const MOST: usize = u16::MAX as usize;
 
-/// The index of a preset in a [`Bank`]. Only a bank makes one, so it names a preset of the
-/// bank it came from.
+/// The place of a preset in a [`Bank`].
+///
+/// Only a bank makes one, so it names a preset of the bank it came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct PresetIndex(usize);
 
@@ -35,7 +36,9 @@ impl From<PresetIndex> for usize {
     }
 }
 
-/// Why a [`Bank`] refuses a change. Nothing is changed.
+/// Why a [`Bank`] refuses a change.
+///
+/// Nothing is changed when it does.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum BankError {
@@ -113,60 +116,52 @@ pub(crate) fn linked_to(channel: SampleChannel) -> Option<SampleIndex> {
     }
 }
 
-/// A SoundFont bank that owns everything, to make, change and write.
+/// A SoundFont that owns everything, to make, change and write.
 ///
-/// Every method that adds or puts in place checks what it is given, and no constructor makes a
-/// sample under the minimum lengths of §7.10. A bank made from one that was read keeps the
-/// samples and loops that break them, and a written file never states one:
-/// [`to_vec`](Self::to_vec) refuses or rewrites it. What only the whole bank shows is left to the writing, and refused
-/// there by name (see [`EncodeError`](crate::EncodeError)): it needs a preset and an
-/// instrument; a sample needs 48 points, and a loop that a zone plays the
-/// minimum lengths around it; and the records must fit the file's 16-bit counts. Names two
-/// things share and presets with one bank and number are kept, and written apart.
+/// Start with [`new`](Self::new) for an empty one, or [`from_sf2`](Self::from_sf2) for one that was
+/// read. Add samples first, then instruments that use them, then presets that use those. Write it
+/// with [`to_vec`](Self::to_vec). [The crate's quick start](crate#quick-start) builds one from
+/// nothing.
 ///
-/// A removed sample, instrument or preset leaves its place empty, so every other index keeps
-/// its meaning; a written file numbers what is left.
+/// # Examples
+///
+/// Change a bank that was read and write it again:
 ///
 /// ```
-/// use tutti_soundfont_file::{
-///     Bank, Content, InfoText, Instrument, InstrumentZone, Name, Pcm, Preset, PresetZone, Sample,
-/// };
-///
-/// let mut bank = Bank::new(InfoText::new("Saws")?);
-/// let points: Vec<i16> = (0..64).collect();
-/// let sample = bank.push_sample(Sample {
-///     name: Name::new("saw")?,
-///     content: Content::Pcm(Pcm::new(points)?),
-///     sample_rate: 44_100.try_into()?,
-///     original_key: None,
-///     correction: 0,
-/// })?;
-/// let instrument = bank.push_instrument(Instrument {
-///     name: Name::new("saw")?,
-///     global: None,
-///     zones: vec![InstrumentZone {
-///         keys: None,
-///         velocities: None,
-///         generators: Default::default(),
-///         sample_generators: Default::default(),
-///         modulators: Vec::new(),
-///         sample,
-///     }],
-/// })?;
-/// let mut preset = Preset::new(Name::new("saw")?, 0, 0);
-/// preset.zones.push(PresetZone {
-///     keys: None,
-///     velocities: None,
-///     generators: Default::default(),
-///     modulators: Vec::new(),
-///     instrument,
-/// });
-/// bank.push_preset(preset)?;
+/// # use tutti_soundfont_file::{Bank, InfoText, parse};
+/// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+/// // A bank of one preset, one instrument and one sample of 48 points.
+/// # let (mut bank, _) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("test")?);
+/// let (index, preset) = bank.presets().next().unwrap();
+/// let mut preset = preset.clone();
+/// preset.number = 5; // now program 5
+/// bank.set_preset(index, preset)?;
 ///
 /// let (file, _) = bank.to_vec()?;
-/// assert_eq!(tutti_soundfont_file::parse(&file)?.presets().len(), 1);
+/// assert_eq!(parse(&file)?.presets().len(), 1);
+/// assert_eq!(parse(&file)?.presets()[0].number, 5);
 /// # Ok::<(), Box<dyn std::error::Error>>(())
 /// ```
+///
+/// # What is checked, and when
+///
+/// Each method that adds or replaces something checks it. No constructor makes a sample under the
+/// minimum lengths of §7.10. A bank made from a file keeps samples and loops that break them, and
+/// [`to_vec`](Self::to_vec) refuses or rewrites those when it writes.
+///
+/// Some faults show only in the whole bank, and writing refuses them with an
+/// [`EncodeError`](crate::EncodeError). A file needs a preset and an instrument, a sample needs 48
+/// points, a loop that a zone plays needs its minimum lengths, and the records must fit the file's
+/// 16-bit counts.
+///
+/// Two things with one name, and two presets with one bank and number, are kept. They are written
+/// under different ones.
+///
+/// # Removing
+///
+/// Removing a sample, instrument or preset leaves its place empty. So every other index keeps its
+/// meaning, and a written file numbers what is left. An empty place still counts towards the 65535
+/// samples or instruments a bank has room for.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Bank {
     pub(crate) info: BankInfo,
@@ -262,7 +257,9 @@ impl Bank {
         })
     }
 
-    /// An empty bank named `name`.
+    /// Creates an empty bank named `name`.
+    ///
+    /// See [the crate's quick start](crate#quick-start) for an example.
     #[must_use]
     pub fn new(name: InfoText<255>) -> Self {
         Self {
@@ -273,17 +270,21 @@ impl Bank {
         }
     }
 
-    /// The INFO list.
+    /// Returns the text about the bank.
     #[must_use]
     pub fn info(&self) -> &BankInfo {
         &self.info
     }
 
-    /// Puts `info` in place of the INFO list.
+    /// Replaces the text about the bank.
     ///
     /// # Errors
     ///
-    /// [`BankError::NoRom`] if `info` names no ROM and the bank has a ROM sample.
+    /// Returns [`BankError::NoRom`] if `info` names no ROM and the bank has a ROM sample.
+    ///
+    /// # Examples
+    ///
+    /// See [`BankInfo`] for an example.
     pub fn set_info(&mut self, info: BankInfo) -> Result<(), BankError> {
         let rom = |slot: &Slot| matches!(slot.sample.content, Content::Rom(_));
         if info.rom.is_none() && present(&self.samples).any(|(_, slot)| rom(slot)) {
@@ -293,27 +294,38 @@ impl Bank {
         Ok(())
     }
 
-    /// The presets and their indices, in the order they are written in.
+    /// Returns the presets and their indices, in the order they are written in.
     pub fn presets(&self) -> impl Iterator<Item = (PresetIndex, &Preset)> {
         present(&self.presets).map(|(at, preset)| (PresetIndex(at), preset))
     }
 
-    /// The instruments and their indices.
+    /// Returns the instruments and their indices.
     pub fn instruments(&self) -> impl Iterator<Item = (InstrumentIndex, &Instrument)> {
         present(&self.instruments).map(|(at, instrument)| (instrument_index(at), instrument))
     }
 
-    /// The samples and their indices.
+    /// Returns the samples and their indices.
     pub fn samples(&self) -> impl Iterator<Item = (SampleIndex, &Sample)> {
         present(&self.samples).map(|(at, slot)| (sample_index(at), &slot.sample))
     }
 
-    /// How many sample points the bank keeps in memory: the points of its PCM samples, those
-    /// that samples share counted once. A bank made by [`from_sf2`](Self::from_sf2) keeps no
-    /// more than the file's sample data, however many headers name it.
+    /// Returns how many sample points the bank keeps in memory.
     ///
-    /// Compressed samples are not counted here: see
-    /// [`stored_stream_bytes`](Self::stored_stream_bytes).
+    /// Points that samples share are counted once. A bank made by [`from_sf2`](Self::from_sf2)
+    /// keeps no more than the file's sample data, however many headers name it. Compressed samples
+    /// are not counted here: see [`stored_stream_bytes`](Self::stored_stream_bytes).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_soundfont_file::{Bank, InfoText, parse};
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// // A bank of one preset, one instrument and one sample of 48 points.
+    /// # let (mut bank, _) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("test")?);
+    /// assert_eq!(bank.stored_points(), 48);
+    /// assert_eq!(bank.stored_stream_bytes(), 0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn stored_points(&self) -> usize {
         let blocks: BTreeMap<_, _> = present(&self.samples)
@@ -325,8 +337,9 @@ impl Bank {
         blocks.values().sum()
     }
 
-    /// How many bytes of compressed streams the bank keeps in memory, those that samples share
-    /// counted once, as [`stored_points`](Self::stored_points) counts points.
+    /// Returns how many bytes of compressed streams the bank keeps in memory.
+    ///
+    /// Bytes that samples share are counted once.
     #[must_use]
     pub fn stored_stream_bytes(&self) -> usize {
         let blocks: BTreeMap<_, _> = present(&self.samples)
@@ -341,25 +354,45 @@ impl Bank {
         blocks.values().sum()
     }
 
-    /// The preset at `index`.
+    /// Returns the preset at `index`, or `None` if it was removed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_soundfont_file::{Bank, InfoText, parse};
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// // A bank of one preset, one instrument and one sample of 48 points.
+    /// # let (mut bank, _) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("test")?);
+    /// let (index, _) = bank.presets().next().unwrap();
+    /// assert_eq!(bank.preset(index).unwrap().number, 0);
+    /// bank.remove_preset(index)?;
+    /// assert!(bank.preset(index).is_none());
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn preset(&self, index: PresetIndex) -> Option<&Preset> {
         self.presets.get(index.0)?.as_ref()
     }
 
-    /// The instrument at `index`.
+    /// Returns the instrument at `index`, or `None` if there is none.
+    ///
+    /// See [`preset`](Self::preset) for an example.
     #[must_use]
     pub fn instrument(&self, index: InstrumentIndex) -> Option<&Instrument> {
         self.instruments.get(index.get())?.as_ref()
     }
 
-    /// The sample at `index`.
+    /// Returns the sample at `index`, or `None` if there is none.
+    ///
+    /// See [`preset`](Self::preset) for an example.
     #[must_use]
     pub fn sample(&self, index: SampleIndex) -> Option<&Sample> {
         Some(&self.slot(index)?.sample)
     }
 
-    /// The channel of the sample at `index`, and the sample its link names.
+    /// Returns which side of a stereo recording the sample is, and the sample its link names.
+    ///
+    /// See [`push_pair`](Self::push_pair) for an example.
     #[must_use]
     pub fn channel(&self, index: SampleIndex) -> Option<SampleChannel> {
         Some(self.slot(index)?.channel)
@@ -397,23 +430,44 @@ impl Bank {
         Ok(first)
     }
 
-    /// Adds a mono sample.
+    /// Adds a mono sample and returns its index.
     ///
     /// # Errors
     ///
-    /// [`BankError::NoRom`] for a ROM sample before [`set_info`](Self::set_info) names a ROM,
-    /// [`BankError::Full`].
+    /// Returns [`BankError::NoRom`] for a ROM sample before [`set_info`](Self::set_info) names a
+    /// ROM, and [`BankError::Full`] when the bank has no room left.
+    ///
+    /// # Examples
+    ///
+    /// See [the crate's quick start](crate#quick-start) for an example.
     pub fn push_sample(&mut self, sample: Sample) -> Result<SampleIndex, BankError> {
         let at = self.push_linked(Vec::from([sample]), |_, _| SampleChannel::Mono)?;
         Ok(sample_index(at))
     }
 
-    /// Adds the two sides of a stereo sample, each linked to the other (§7.10). Every
-    /// instrument that uses one side is to use the other: see [`Bank`].
+    /// Adds the two sides of a stereo recording, each linked to the other (§7.10).
+    ///
+    /// Every instrument that uses one side should use the other.
     ///
     /// # Errors
     ///
-    /// As [`push_sample`](Self::push_sample).
+    /// The same as [`push_sample`](Self::push_sample).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_soundfont_file::SampleChannel;
+    /// # use tutti_soundfont_file::{Bank, InfoText, parse};
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// // A bank of one preset, one instrument and one sample of 48 points.
+    /// # let (mut bank, _) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("test")?);
+    /// let (_, sample) = bank.samples().next().unwrap();
+    /// let (left, right) = (sample.clone(), sample.clone());
+    /// let [left, right] = bank.push_pair(left, right)?;
+    /// assert_eq!(bank.channel(left), Some(SampleChannel::Left(right)));
+    /// assert_eq!(bank.channel(right), Some(SampleChannel::Right(left)));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn push_pair(
         &mut self,
         left: Sample,
@@ -427,12 +481,30 @@ impl Bank {
         Ok([sample_index(first), sample_index(first + 1)])
     }
 
-    /// Adds samples of the linked type, each linked to the next and the last to the first: the
-    /// ring §7.10 expects the type to mean once it is defined.
+    /// Adds samples of the *linked* type, each linked to the next and the last to the first.
+    ///
+    /// §7.10 reserves this type for a ring of samples, to be defined later.
     ///
     /// # Errors
     ///
-    /// [`BankError::ShortRing`] for fewer than two, and as [`push_sample`](Self::push_sample).
+    /// Returns [`BankError::ShortRing`] for fewer than two samples, and otherwise the same as
+    /// [`push_sample`](Self::push_sample).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_soundfont_file::{BankError, SampleChannel};
+    /// # use tutti_soundfont_file::{Bank, InfoText, parse};
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// // A bank of one preset, one instrument and one sample of 48 points.
+    /// # let (mut bank, _) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("test")?);
+    /// let (_, sample) = bank.samples().next().unwrap();
+    /// let sample = sample.clone();
+    /// assert_eq!(bank.push_ring(vec![sample.clone()]), Err(BankError::ShortRing));
+    /// let ring = bank.push_ring(vec![sample.clone(), sample.clone(), sample])?;
+    /// assert_eq!(bank.channel(ring[2]), Some(SampleChannel::Linked(ring[0])));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn push_ring(&mut self, samples: Vec<Sample>) -> Result<Vec<SampleIndex>, BankError> {
         let count = samples.len();
         if count < 2 {
@@ -494,13 +566,34 @@ impl Bank {
         Ok(())
     }
 
-    /// Adds an instrument.
+    /// Adds an instrument and returns its index.
     ///
     /// # Errors
     ///
-    /// A [`BankError`] for an instrument with no zone, a zone that names no sample of this bank,
-    /// states `sampleModes` globally or has modulators a
-    /// reader would ignore.
+    /// Returns a [`BankError`] if the instrument has no zone, a zone names no sample of this bank,
+    /// the global zone states nothing or states `sampleModes`, a zone's modulators would not be
+    /// read back, or the bank has no room left.
+    ///
+    /// # Examples
+    ///
+    /// An instrument needs at least one zone:
+    ///
+    /// ```
+    /// # use tutti_soundfont_file::{BankError, Instrument, Name};
+    /// # use tutti_soundfont_file::{Bank, InfoText, parse};
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// // A bank of one preset, one instrument and one sample of 48 points.
+    /// # let (mut bank, _) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("test")?);
+    /// let empty = Instrument {
+    ///     name: Name::new("empty")?,
+    ///     global: None,
+    ///     zones: Vec::new(),
+    /// };
+    /// assert_eq!(bank.push_instrument(empty), Err(BankError::NoZone));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    ///
+    /// [The crate's quick start](crate#quick-start) adds one that works.
     pub fn push_instrument(
         &mut self,
         instrument: Instrument,
@@ -513,24 +606,45 @@ impl Bank {
         Ok(instrument_index(self.instruments.len() - 1))
     }
 
-    /// Adds a preset. Its number, bank and name may be another preset's, as in a bank that was
-    /// read: a written file states others for it (see [`to_vec`](Self::to_vec)).
+    /// Adds a preset and returns its index.
+    ///
+    /// Its bank, number and name may be another preset's, as in a file that was read. A written
+    /// file then states others for it (see [`to_vec`](Self::to_vec)).
     ///
     /// # Errors
     ///
-    /// A [`BankError`] for a preset with no zone, a zone that names no instrument of this bank
-    /// or has modulators a reader would ignore.
+    /// Returns a [`BankError`] if the preset has no zone, a zone names no instrument of this bank,
+    /// the global zone states nothing, or a zone's modulators would not be read back.
+    ///
+    /// # Examples
+    ///
+    /// See [the crate's quick start](crate#quick-start) for an example.
     pub fn push_preset(&mut self, preset: Preset) -> Result<PresetIndex, BankError> {
         self.check_preset(&preset)?;
         self.presets.push(Some(preset));
         Ok(PresetIndex(self.presets.len() - 1))
     }
 
-    /// Puts `sample` in place of the one at `index`, which keeps its channel and link.
+    /// Replaces the sample at `index`, which keeps its channel and link.
     ///
     /// # Errors
     ///
-    /// [`BankError::NoSuchSample`] or [`BankError::NoRom`].
+    /// Returns [`BankError::NoSuchSample`] or [`BankError::NoRom`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_soundfont_file::{Bank, InfoText, parse};
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// // A bank of one preset, one instrument and one sample of 48 points.
+    /// # let (mut bank, _) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("test")?);
+    /// let (index, sample) = bank.samples().next().unwrap();
+    /// let mut sample = sample.clone();
+    /// sample.correction = -5; // 5 cents flat
+    /// bank.set_sample(index, sample)?;
+    /// assert_eq!(bank.sample(index).unwrap().correction, -5);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn set_sample(&mut self, index: SampleIndex, sample: Sample) -> Result<(), BankError> {
         self.check_sample(&sample)?;
         let slot = self.samples.get_mut(index.get()).and_then(Option::as_mut);
@@ -539,11 +653,28 @@ impl Bank {
         Ok(())
     }
 
-    /// Puts `instrument` in place of the one at `index`.
+    /// Replaces the instrument at `index`.
     ///
     /// # Errors
     ///
-    /// [`BankError::NoSuchInstrument`], and as [`push_instrument`](Self::push_instrument).
+    /// Returns [`BankError::NoSuchInstrument`], and otherwise the same as
+    /// [`push_instrument`](Self::push_instrument).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_soundfont_file::Name;
+    /// # use tutti_soundfont_file::{Bank, InfoText, parse};
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// // A bank of one preset, one instrument and one sample of 48 points.
+    /// # let (mut bank, _) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("test")?);
+    /// let (index, instrument) = bank.instruments().next().unwrap();
+    /// let mut instrument = instrument.clone();
+    /// instrument.name = Name::new("renamed")?;
+    /// bank.set_instrument(index, instrument)?;
+    /// assert_eq!(bank.instrument(index).unwrap().name, Name::new("renamed")?);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn set_instrument(
         &mut self,
         index: InstrumentIndex,
@@ -558,11 +689,16 @@ impl Bank {
         Ok(())
     }
 
-    /// Puts `preset` in place of the one at `index`.
+    /// Replaces the preset at `index`.
     ///
     /// # Errors
     ///
-    /// [`BankError::NoSuchPreset`], and as [`push_preset`](Self::push_preset).
+    /// Returns [`BankError::NoSuchPreset`], and otherwise the same as
+    /// [`push_preset`](Self::push_preset).
+    ///
+    /// # Examples
+    ///
+    /// See [`Bank`] for an example.
     pub fn set_preset(&mut self, index: PresetIndex, preset: Preset) -> Result<(), BankError> {
         self.check_preset(&preset)?;
         let slot = self.presets.get_mut(index.0).and_then(Option::as_mut);
@@ -600,11 +736,27 @@ impl Bank {
             .collect())
     }
 
-    /// Makes the sample at `index`, and every sample linked with it, mono.
+    /// Makes the sample at `index` mono, with every sample linked to it.
     ///
     /// # Errors
     ///
-    /// [`BankError::NoSuchSample`].
+    /// Returns [`BankError::NoSuchSample`].
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_soundfont_file::SampleChannel;
+    /// # use tutti_soundfont_file::{Bank, InfoText, parse};
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// // A bank of one preset, one instrument and one sample of 48 points.
+    /// # let (mut bank, _) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("test")?);
+    /// let (_, sample) = bank.samples().next().unwrap();
+    /// let (left, right) = (sample.clone(), sample.clone());
+    /// let [left, right] = bank.push_pair(left, right)?;
+    /// bank.unlink(left)?;
+    /// assert_eq!(bank.channel(right), Some(SampleChannel::Mono));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn unlink(&mut self, index: SampleIndex) -> Result<(), BankError> {
         for at in self.joined(index)? {
             if let Some(slot) = self.samples.get_mut(at.get()).and_then(Option::as_mut) {
@@ -614,12 +766,41 @@ impl Bank {
         Ok(())
     }
 
-    /// Takes out the sample at `index` with every sample linked with it, and answers them in
-    /// order: a link is never left without its other end.
+    /// Removes the sample at `index`, with every sample linked to it, and returns them in order.
+    ///
+    /// A link is never left without its other end.
     ///
     /// # Errors
     ///
-    /// [`BankError::NoSuchSample`], or [`BankError::SampleInUse`] if a zone names one of them.
+    /// Returns [`BankError::NoSuchSample`], or [`BankError::SampleInUse`] if a zone names one of
+    /// them.
+    ///
+    /// # Examples
+    ///
+    /// Remove from the top down: a preset uses an instrument, which uses a sample.
+    ///
+    /// ```
+    /// # use tutti_soundfont_file::BankError;
+    /// # use tutti_soundfont_file::{Bank, InfoText, parse};
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// // A bank of one preset, one instrument and one sample of 48 points.
+    /// # let (mut bank, _) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("test")?);
+    /// let (preset, _) = bank.presets().next().unwrap();
+    /// let (instrument, _) = bank.instruments().next().unwrap();
+    /// let (sample, _) = bank.samples().next().unwrap();
+    ///
+    /// assert_eq!(bank.remove_sample(sample), Err(BankError::SampleInUse { instrument }));
+    /// assert_eq!(
+    ///     bank.remove_instrument(instrument),
+    ///     Err(BankError::InstrumentInUse { preset }),
+    /// );
+    ///
+    /// bank.remove_preset(preset)?;
+    /// bank.remove_instrument(instrument)?;
+    /// assert_eq!(bank.remove_sample(sample)?.len(), 1);
+    /// assert_eq!(bank.samples().count(), 0);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     pub fn remove_sample(&mut self, index: SampleIndex) -> Result<Vec<Sample>, BankError> {
         let joined = self.joined(index)?;
         let user = self.instruments().find(|(_, i)| {
@@ -636,12 +817,16 @@ impl Bank {
         Ok(taken.map(|slot| slot.sample).collect())
     }
 
-    /// Takes out the instrument at `index`.
+    /// Removes the instrument at `index` and returns it.
     ///
     /// # Errors
     ///
-    /// [`BankError::NoSuchInstrument`], or [`BankError::InstrumentInUse`] if a preset zone
+    /// Returns [`BankError::NoSuchInstrument`], or [`BankError::InstrumentInUse`] if a preset zone
     /// names it.
+    ///
+    /// # Examples
+    ///
+    /// See [`remove_sample`](Self::remove_sample) for an example.
     pub fn remove_instrument(&mut self, index: InstrumentIndex) -> Result<Instrument, BankError> {
         let user = self
             .presets()
@@ -653,11 +838,15 @@ impl Bank {
         slot.ok_or(BankError::NoSuchInstrument { index: index.get() })
     }
 
-    /// Takes out the preset at `index`.
+    /// Removes the preset at `index` and returns it.
     ///
     /// # Errors
     ///
-    /// [`BankError::NoSuchPreset`].
+    /// Returns [`BankError::NoSuchPreset`].
+    ///
+    /// # Examples
+    ///
+    /// See [`remove_sample`](Self::remove_sample) for an example.
     pub fn remove_preset(&mut self, index: PresetIndex) -> Result<Preset, BankError> {
         let slot = self.presets.get_mut(index.0).and_then(Option::take);
         slot.ok_or(BankError::NoSuchPreset { index: index.0 })

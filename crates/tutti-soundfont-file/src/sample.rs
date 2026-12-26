@@ -30,18 +30,29 @@ const LINKED: u16 = 8;
 /// The bit of `sfSampleType` that marks a compressed sample in a version 3 file.
 const COMPRESSED: u16 = 0x10;
 
-/// The name of a preset, an instrument or a sample: 20 bytes of ASCII, padded at the end with
-/// zero bytes (§7.2). Names are case-sensitive and need not be unique.
+/// The name of a preset, an instrument or a sample: up to 20 bytes of ASCII (§7.2).
+///
+/// Names are case-sensitive and need not be unique. The file pads a short one with zero bytes.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Name([u8; 20]);
 
 impl Name {
-    /// The name `text`.
+    /// Creates a name from `text`.
     ///
     /// # Errors
     ///
-    /// A [`TextError`] for text of more than 20 bytes, or with a zero byte or one that is not
-    /// ASCII (§7.2, §7.6, §7.10).
+    /// Returns a [`TextError`] if `text` is over 20 bytes, is not ASCII or has a zero byte (§7.2,
+    /// §7.6, §7.10).
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_soundfont_file::{Name, TextError};
+    ///
+    /// assert_eq!(Name::new("Grand Piano")?.as_text().to_str(), Ok("Grand Piano"));
+    /// assert_eq!(Name::new("a name much too long to fit"), Err(TextError::TooLong { limit: 20 }));
+    /// # Ok::<(), TextError>(())
+    /// ```
     pub fn new(text: &str) -> Result<Self, TextError> {
         let bytes = TextError::check(text, 20)?;
         let mut field = [0; 20];
@@ -63,7 +74,7 @@ impl Name {
         self.0
     }
 
-    /// The name's bytes before the first zero byte, or all 20.
+    /// Returns the name's bytes before the first zero byte, or all 20.
     #[must_use]
     pub fn as_text(&self) -> Text<'_> {
         Text::until_zero(&self.0)
@@ -76,7 +87,7 @@ impl fmt::Debug for Name {
     }
 }
 
-/// Where a sample's channel stands, and the header its link names (§7.10).
+/// Which side of a stereo recording a sample is, and the sample it is linked to (§7.10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SampleChannel {
     /// A mono sample. Its link field is not read.
@@ -89,7 +100,7 @@ pub enum SampleChannel {
     Linked(SampleIndex),
 }
 
-/// `sfSampleType` with its link (§4.5, §7.10).
+/// The type a sample header states: its channel, and whether it is in ROM (§4.5, §7.10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct SampleKind {
     /// The channel.
@@ -98,9 +109,10 @@ pub struct SampleKind {
     pub rom: bool,
 }
 
-/// The points of a sample stored as PCM, counted in sample data points from where the sample
-/// data, or the ROM, begins. They are as written: a point outside the data is listed as
-/// [`Ignored::SampleBounds`] and kept.
+/// Where a sample stored as points begins and ends, and its loop.
+///
+/// All four count points from the start of the sample data, or of the ROM. They are as written: a
+/// point outside the data is kept and listed as [`Ignored::SampleBounds`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PcmSpan {
     /// The first point.
@@ -115,11 +127,12 @@ pub struct PcmSpan {
 
 /// Where a compressed sample of a version 3 file is, and its loop.
 ///
-/// The header's start and end count bytes from the start of `smpl`, and the loop points count
-/// samples from the start of this sample once decoded. The end is read as one past the last
-/// byte: the description of the format says it names the last byte, but the converter that
-/// defines the format in practice and the readers of it take one past. The encoding is not
-/// stated by the file; Ogg Vorbis is the one in use.
+/// `first_byte` and `end_byte` count bytes from the start of `smpl`. The loop counts points from
+/// the start of the sample once decoded.
+///
+/// The end is read as one past the last byte. The description of the format says it names the last
+/// byte, but the converter that defines the format in practice, and the readers of it, take one
+/// past. The file does not state the encoding; Ogg Vorbis is the one in use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct CompressedSpan {
     /// The stream's first byte.
@@ -133,7 +146,21 @@ pub struct CompressedSpan {
 }
 
 impl CompressedSpan {
-    /// The stream's bytes, counted from the start of `smpl`.
+    /// Returns the stream's bytes, counted from the start of `smpl`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_soundfont_file::CompressedSpan;
+    ///
+    /// let span = CompressedSpan {
+    ///     first_byte: 100,
+    ///     end_byte: 250,
+    ///     decoded_loop_start: 8,
+    ///     decoded_loop_end: 40,
+    /// };
+    /// assert_eq!(span.byte_range(), 100..250);
+    /// ```
     #[must_use]
     pub fn byte_range(self) -> Range<usize> {
         let index = |byte| usize::try_from(byte).unwrap_or(usize::MAX);
@@ -141,7 +168,7 @@ impl CompressedSpan {
     }
 }
 
-/// How a sample is stored, which decides what its header's four points mean.
+/// Where a sample is in its file, which decides what its header's four numbers mean.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SampleSource {
     /// Points of the sample data or of the ROM.
@@ -150,10 +177,29 @@ pub enum SampleSource {
     Compressed(CompressedSpan),
 }
 
-/// A sample header (`sfSample`, §7.10).
+/// What a file says of one sample (§7.10).
 ///
-/// The converter that defines version 3 writes 0 as every sample's link, so the sides of a
+/// The converter that defines version 3 writes 0 as every sample's link. So the two sides of a
 /// stereo pair it wrote are listed as [`Ignored::SampleLink`] and read as mono.
+///
+/// # Examples
+///
+/// Find where a sample's points are:
+///
+/// ```
+/// use tutti_soundfont_file::{SampleSource, parse};
+///
+/// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+/// let bank = parse(&bytes)?;
+/// let header = &bank.samples()[0];
+/// let SampleSource::Pcm(span) = header.source else {
+///     panic!("an .sf2 file stores points");
+/// };
+/// assert_eq!((span.start, span.end), (0, 48));
+/// assert_eq!((span.loop_start, span.loop_end), (8, 40));
+/// assert_eq!(u8::from(header.original_key), 60);
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SampleHeader {
     /// The name.

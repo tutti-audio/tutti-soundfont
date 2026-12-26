@@ -8,15 +8,27 @@ use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_units::Unit;
 
-/// The generators whose value drives the signal path (the value generators of §8.1.1):
-/// legal in preset and instrument zones, and the destinations of modulators. Each
-/// one's number is its operator in the file.
+/// A setting a zone can give a note: loudness, pitch, filter, envelope and so on.
+///
+/// These are the generators that both preset and instrument zones may state, and that a modulator
+/// may move (§8.1.1). Each one's number is the one the file uses.
+///
+/// The units are those of the specification:
+///
+/// - A *cent* is a hundredth of a semitone. *Absolute cents* count up from about 8.18 Hz.
+/// - *Timecents* measure time on the same scale: 0 is one second, and 1200 more doubles it.
+/// - A *centibel* is a tenth of a decibel.
+/// - *0.1%* is a thousandth of the whole range.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_soundfont_file::ValueGenerator;
 ///
 /// assert_eq!(ValueGenerator::InitialFilterFc as u16, 8);
+/// // With nothing stated, the filter is fully open.
 /// assert_eq!(ValueGenerator::InitialFilterFc.default_amount(), 13_500);
+/// assert_eq!(ValueGenerator::InitialFilterFc.range(), 1_500..=13_500);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[non_exhaustive]
@@ -174,15 +186,18 @@ impl ValueGenerator {
         }
     }
 
-    /// The amount an instrument zone has when neither it nor its global zone states
-    /// one (§8.1.3).
+    /// Returns the amount a zone has when nothing states one (§8.1.3).
+    ///
+    /// See [`ValueGenerator`] for an example.
     #[must_use]
     pub const fn default_amount(self) -> i16 {
         self.summary().0
     }
 
-    /// The range §8.1.3 gives. An amount outside it is kept as written: the nearest
-    /// value is substituted once preset and instrument amounts are summed (§10.5).
+    /// Returns the legal range of the amount (§8.1.3).
+    ///
+    /// An amount outside it is kept as written. The nearest legal value is used only after the
+    /// preset and instrument amounts are added up (§10.5). See [`ValueGenerator`] for an example.
     #[must_use]
     pub const fn range(self) -> RangeInclusive<i16> {
         let (_, low, high) = self.summary();
@@ -197,21 +212,46 @@ impl ValueGenerator {
 /// One more than the highest value generator's operator.
 const OPERATORS: usize = ValueGenerator::ScaleTuning as usize + 1;
 
-/// The amounts a zone states, each in the specification's unit for its generator: timecents,
-/// cents, centibels, 0.1% or semitones. They are the file's values, not clamped and not summed.
+/// The settings one zone states.
+///
+/// Each is in the specification's unit for its [`ValueGenerator`], as the file has it: not clamped
+/// and not added up.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_soundfont_file::{ValueGenerator, ValueGenerators};
+///
+/// let mut generators = ValueGenerators::default();
+/// assert_eq!(generators.get(ValueGenerator::Pan), None); // not stated
+///
+/// generators.set(ValueGenerator::Pan, -500); // all the way left
+/// generators.set(ValueGenerator::CoarseTune, 12); // an octave up
+/// assert_eq!(generators.get(ValueGenerator::Pan), Some(-500));
+/// // In the order of the file's numbers.
+/// assert_eq!(
+///     generators.iter().collect::<Vec<_>>(),
+///     [(ValueGenerator::Pan, -500), (ValueGenerator::CoarseTune, 12)],
+/// );
+///
+/// generators.clear(ValueGenerator::Pan);
+/// assert_eq!(generators.get(ValueGenerator::Pan), None);
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ValueGenerators {
     amounts: [Option<i16>; OPERATORS],
 }
 
 impl ValueGenerators {
-    /// The amount the zone states for `generator`.
+    /// Returns the amount the zone states for `generator`.
+    ///
+    /// See [`ValueGenerators`] for an example.
     #[must_use]
     pub fn get(&self, generator: ValueGenerator) -> Option<i16> {
         self.amounts[generator as usize]
     }
 
-    /// The generators the zone states and their amounts, by ascending operator.
+    /// Returns the stated generators and their amounts, in the order of their numbers.
     #[must_use]
     pub fn iter(&self) -> ValueGeneratorsIter<'_> {
         ValueGeneratorsIter {
@@ -220,13 +260,16 @@ impl ValueGenerators {
         }
     }
 
-    /// States `amount` for `generator`, as it is: §10.5 substitutes the nearest useful value
-    /// only once preset and instrument amounts are summed.
+    /// States `amount` for `generator`.
+    ///
+    /// The amount is kept as it is, legal or not (§10.5). See [`ValueGenerators`] for an example.
     pub fn set(&mut self, generator: ValueGenerator, amount: i16) {
         self.amounts[generator as usize] = Some(amount);
     }
 
     /// States nothing for `generator`.
+    ///
+    /// See [`ValueGenerators`] for an example.
     pub fn clear(&mut self, generator: ValueGenerator) {
         self.amounts[generator as usize] = None;
     }
@@ -278,8 +321,9 @@ impl fmt::Debug for ValueGenerators {
     }
 }
 
-/// How `sampleModes` loops a sample (§8.1.2, §9.1.2). The value's two low bits are read: 0, and
-/// the unused 2, are no loop.
+/// Whether and how a zone loops its sample (§8.1.2, §9.1.2).
+///
+/// The file's value is read by its two low bits: 0, and the unused 2, mean no loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SampleMode {
     /// The sample plays once.
@@ -290,8 +334,12 @@ pub enum SampleMode {
     UntilRelease,
 }
 
-/// A non-zero exclusive class (§8.1.2, `exclusiveClass`): starting a note of the class ends the
-/// other notes of the class in the preset.
+/// A group of notes that cut each other off, as a closed hi-hat cuts off an open one.
+///
+/// Starting a note of the class ends the preset's other notes of the class (§8.1.2). The class is 1
+/// to 127; 0 means none.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_soundfont_file::ExclusiveClass;
@@ -303,11 +351,29 @@ pub enum SampleMode {
 #[unit(range(min = 1, max = 127))]
 pub struct ExclusiveClass(u8);
 
-/// The generators only an instrument zone may state (§8.5): the sample and substitution
-/// generators. A field is `None` when the zone does not state it.
+/// The settings only an instrument zone may state: which part of the sample plays, and how (§8.5).
 ///
-/// The last four have an amount that stands for no value, which a local zone may state to replace what
-/// its global zone states; that is `Some(None)`.
+/// A field is `None` when the zone does not state it. The offsets move the sample's start, end and
+/// loop without changing the sample.
+///
+/// Four fields have a file value that means "no value". A zone states it to undo what its global
+/// zone says, and it reads as `Some(None)`.
+///
+/// # Examples
+///
+/// Loop a sample for as long as the key is down, and tell it which key it sounds:
+///
+/// ```
+/// use tutti_midi1::channel_voice::NoteNumber;
+/// use tutti_soundfont_file::{SampleGenerators, SampleMode};
+///
+/// let generators = SampleGenerators {
+///     mode: Some(SampleMode::Continuous),
+///     root_key: Some(NoteNumber::new(60)),
+///     ..Default::default()
+/// };
+/// assert_eq!(generators.loop_start, None);
+/// ```
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct SampleGenerators {
     /// `startAddrsOffset`, in sample data points.
@@ -338,9 +404,28 @@ pub struct SampleGenerators {
     pub root_key: Option<Option<NoteNumber>>,
 }
 
-/// The keys or the velocities a zone is for, both ends included. It is never empty.
+/// The keys or velocities a zone is for, both ends included. It is never empty.
 ///
-/// The bank's zones state a [`KeyRange`] or a [`VelocityRange`].
+/// Zones use it as [`KeyRange`] or [`VelocityRange`].
+///
+/// # Examples
+///
+/// ```
+/// use tutti_midi1::channel_voice::NoteNumber;
+/// use tutti_soundfont_file::KeyRange;
+///
+/// let key = |n| NoteNumber::new(n).unwrap();
+/// let low = KeyRange::new(key(0), key(59)).unwrap();
+/// assert_eq!((low.start(), low.end()), (key(0), key(59)));
+/// assert!(low.contains(key(59)));
+/// assert!(!low.contains(key(60)));
+///
+/// // The keys both allow, if there are any.
+/// let mid = KeyRange::new(key(48), key(72)).unwrap();
+/// assert_eq!(low.intersect(mid), KeyRange::new(key(48), key(59)));
+/// assert_eq!(low.intersect(KeyRange::new(key(60), key(72)).unwrap()), None);
+/// assert_eq!(KeyRange::new(key(60), key(59)), None);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct ZoneRange<T> {
     /// Not above `end`.
@@ -348,16 +433,16 @@ pub struct ZoneRange<T> {
     end: T,
 }
 
-/// The keys a zone is for (`keyRange`, §8.1.2).
+/// The keys a zone is for (§8.1.2). See [`ZoneRange`] for an example.
 ///
-/// The amount's first byte in the file is the lowest key and its second the highest, the
-/// order of `rangesType`'s `byLo` and `byHi` (§4.5). The descriptions of `keyRange` and
-/// `velRange` in §8.1.2 put the high end in the least significant byte and the low end in
-/// the most significant one, which in a little-endian file is the opposite order. The two
-/// cannot both hold; the type definition is followed.
+/// In the file the first byte is the lowest key and the second the highest, the order of the range
+/// type in §4.5. §8.1.2 describes the two range generators with the bytes the other way round,
+/// which cannot also be true; the type of §4.5 is followed.
 pub type KeyRange = ZoneRange<NoteNumber>;
 
-/// The velocities a zone is for (`velRange`, §8.1.2). The byte order is [`KeyRange`]'s.
+/// The velocities a zone is for (§8.1.2).
+///
+/// The byte order is that of [`KeyRange`].
 pub type VelocityRange = ZoneRange<U7>;
 
 impl ZoneRange<NoteNumber> {
@@ -377,31 +462,37 @@ impl ZoneRange<U7> {
 }
 
 impl<T: Copy + Ord> ZoneRange<T> {
-    /// The values from `start` to `end`, both included, or `None` if `start` is above `end`.
+    /// Creates the range from `start` to `end`, or `None` if `start` is above `end`.
+    ///
+    /// See [`ZoneRange`] for an example.
     #[must_use]
     pub fn new(start: T, end: T) -> Option<Self> {
         (start <= end).then_some(Self { start, end })
     }
 
-    /// The lowest value.
+    /// Returns the lowest value.
     #[must_use]
     pub fn start(self) -> T {
         self.start
     }
 
-    /// The highest value.
+    /// Returns the highest value.
     #[must_use]
     pub fn end(self) -> T {
         self.end
     }
 
-    /// Whether `value` is in the range.
+    /// Returns whether `value` is in the range.
+    ///
+    /// See [`ZoneRange`] for an example.
     #[must_use]
     pub fn contains(self, value: T) -> bool {
         self.start <= value && value <= self.end
     }
 
-    /// The values in both ranges, if any are (§9.4).
+    /// Returns the values in both ranges, if any (§9.4).
+    ///
+    /// See [`ZoneRange`] for an example.
     #[must_use]
     pub fn intersect(self, other: Self) -> Option<Self> {
         Self::new(self.start.max(other.start), self.end.min(other.end))

@@ -3,7 +3,12 @@
 use crate::info::Version;
 use core::fmt;
 
-/// The four characters that identify a RIFF chunk or list form (§3.1).
+/// The four characters that name a part of a file (§3.1).
+///
+/// A SoundFont file is made of *chunks*, each with such a name. Errors use it to say where the
+/// fault is.
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_soundfont_file::ChunkId;
@@ -25,10 +30,10 @@ impl fmt::Debug for ChunkId {
     }
 }
 
-/// A structural fault (§3.3, §10.1): the file is not read.
+/// Why a file is refused: its structure is broken (§3.3, §10.1).
 ///
-/// A `chunk` or `list` field names the chunk by its four characters; a LIST chunk is named by
-/// its form (`INFO`, `sdta`, `pdta`).
+/// A `chunk` or `list` field names the part by its four characters. A list is named by its kind:
+/// `INFO`, `sdta` or `pdta`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum ParseError {

@@ -20,10 +20,11 @@ use alloc::vec::Vec;
 use core::ops::Range;
 use tutti_midi1::channel_voice::NoteNumber;
 
-/// One thing [`Bank::from_sf2`] could not carry over as it was, or that is kept but breaks a
-/// rule a written file holds to, or one [`Bank::to_vec`] writes otherwise than the bank has it.
-/// A position is one in the parsed bank's lists, and the same one in the [`Bank`], which keeps
-/// the place of what it leaves out empty.
+/// One way a [`Bank`] differs from the file it was made from, or a written file from the bank.
+///
+/// [`Bank::from_sf2`] lists what it could not carry over as it was, and what it kept though it
+/// breaks a rule. [`Bank::to_vec`] lists what it wrote otherwise than the bank has it. A position
+/// is one in the parsed bank's lists, and the same one in the [`Bank`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Change {
@@ -566,35 +567,43 @@ fn presets(sf2: &Sf2<'_>, bank: &mut Bank, changes: &mut Vec<Change>) {
 }
 
 impl Bank {
-    /// The bank `sf2` holds, and what could not be carried over as it was. A bank that needed
-    /// no change answers an empty list: then only the layout of a written file differs from the
-    /// one read.
+    /// Makes a bank from a file that was read, and lists what changed.
     ///
-    /// `name` names the bank when the file has no `INAM` that may be written (§5.3): the
-    /// library makes up none.
+    /// An empty list means nothing changed; only the layout of a written file then differs from the
+    /// file read. `name` names the bank when the file has no `INAM` that may be written (§5.3).
     ///
-    /// A compressed sample of a version 3 file is kept as the [`Stream`] of
-    /// bytes it is, which a written file holds unchanged. Nothing is decoded: its length is the
-    /// one its Ogg framing states.
+    /// # What is kept
     ///
-    /// Nothing is repaired, and no audio is changed: points that §6.3 recommends be identical
-    /// around a loop are kept as read (see [`match_loop_points`](Self::match_loop_points)). A
-    /// sample that breaks a minimum length of §7.10, or a loop around it,
-    /// is kept as read, with its zones, and listed as [`Change::BelowMinimum`] or
-    /// [`Change::ZoneBelowMinimum`]: §7.10 lets a reader leave one unplayed only where it cannot
-    /// be played without artifacts, and software plays any length. A sample that a [`Bank`] does
-    /// not hold (points outside the data, a compressed sample
-    /// that is not a mono Ogg Vorbis stream of a known length) is left out with the zones that
-    /// name it, and what that empties is left out too. One thing is changed rather than left out, and listed: a link to a
-    /// sample that is gone.
-    /// A rate under 400 Hz or over 50,000 Hz is kept and listed as
-    /// [`Change::ImpracticalRate`]; a stated 0 has been read as 400 Hz, the nearest rate any
-    /// hardware reproduces, and listed as [`Change::Ignored`].
+    /// - Audio is never changed or repaired. The points that §6.3 recommends be identical around a
+    ///   loop stay as read (see [`match_loop_points`](Self::match_loop_points)).
+    /// - A sample or loop that breaks a minimum length of §7.10 is kept with its zones, and listed
+    ///   as [`Change::BelowMinimum`] or [`Change::ZoneBelowMinimum`]. Software plays any length.
+    /// - A compressed sample is kept as its [`Stream`] of bytes, which a written file holds
+    ///   unchanged. Nothing is decoded: its length is the one the Ogg framing states.
+    /// - A rate under 400 Hz or over 50,000 Hz is kept and listed as [`Change::ImpracticalRate`]. A
+    ///   rate of 0 has already been read as 400 Hz, and is listed as [`Change::Ignored`].
+    /// - A stereo pair that an instrument uses one side of, or can sound twice, stays as it is.
+    ///   Names that two things share, and presets with one bank and number, stay too.
     ///
-    /// An instrument that has one side of a stereo pair without the other is carried over as it
-    /// is, as is a pair an instrument can sound twice: [`to_vec`](Self::to_vec) writes each and
-    /// lists it. Names two things share and presets with one
-    /// bank and number are kept as read too, and written apart.
+    /// # What is left out
+    ///
+    /// A sample a [`Bank`] cannot keep is left out, with the zones that name it, and so is what
+    /// that empties. Such a sample has points outside the data, or is a compressed one that is not
+    /// a mono Ogg Vorbis stream of a known length. A link to a sample that is gone is removed. All
+    /// of it is listed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_soundfont_file::{Bank, InfoText, parse};
+    ///
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// let (bank, changes) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("Unnamed")?);
+    /// assert!(changes.is_empty());
+    /// assert_eq!(bank.info().name.as_str(), "test"); // the file's own name
+    /// assert_eq!(bank.presets().count(), 1);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn from_sf2(sf2: &Sf2<'_>, name: InfoText<255>) -> (Self, Vec<Change>) {
         let mut changes: Vec<_> = sf2.ignored().iter().map(|&i| Change::Ignored(i)).collect();

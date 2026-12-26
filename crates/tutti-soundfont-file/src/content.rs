@@ -20,8 +20,10 @@ pub(crate) const LEAST_MARGIN: i64 = 8;
 /// The points on each side of the two ends of a loop that are to be identical (§6.3, §7.10).
 pub(crate) const MATCHED: usize = 4;
 
-/// What is wrong with a sample, or with a loop of one. A sample that was read may break a
-/// minimum of §7.10 ([`Sample::fault`]); the other faults are of samples that are not kept.
+/// What is wrong with a sample, or with its loop.
+///
+/// A sample that was read may break a minimum of §7.10 ([`Sample::fault`]). The other faults are of
+/// samples that are not kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, thiserror::Error)]
 #[non_exhaustive]
 pub enum SampleFault {
@@ -85,6 +87,18 @@ pub(crate) fn check_length(points: usize) -> Result<u32, SampleFault> {
 }
 
 /// The points of a sample, 16 or 24 bits each.
+///
+/// # Examples
+///
+/// A vector of either width converts into it:
+///
+/// ```
+/// use tutti_soundfont_file::Points;
+///
+/// let points = Points::from(vec![0_i16; 48]);
+/// assert_eq!(points.len(), 48);
+/// assert!(!points.is_empty());
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Points {
     /// 16-bit points, as `smpl` holds them (§6.1).
@@ -94,7 +108,7 @@ pub enum Points {
 }
 
 impl Points {
-    /// How many points there are.
+    /// Returns how many points there are.
     #[must_use]
     pub fn len(&self) -> usize {
         match self {
@@ -103,7 +117,7 @@ impl Points {
         }
     }
 
-    /// Whether there is none.
+    /// Returns whether there is none.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.len() == 0
@@ -196,33 +210,38 @@ pub(crate) enum Runs<'a> {
     Wide([&'a [I24]; 3]),
 }
 
-/// The points of a sample that the file holds, and its loop.
+/// The points of a sample that is stored in the file, and its loop.
 ///
-/// A sample made with [`new`](Self::new) and [`looped`](Self::looped) meets the minimum lengths
-/// of §7.10: at least 48 points, a loop of at least 32, and at least 8 points before the loop
-/// and after it (§6.3, §7.10). A sample that was read may break them and is kept as read:
-/// [`Sample::fault`] says which, and a written file never states it (see
-/// [`Bank::to_vec`](crate::Bank::to_vec)).
+/// [`new`](Self::new) takes the points; [`looped`](Self::looped) sets where they repeat.
 ///
-/// The loop's two ends are counted from the first point, and the end is the point past the
-/// loop, which sounds the same as the one at its start. The zero points that follow a sample in
-/// a file are not among these: the writer adds them (§6.1). A loop that was read may lie
-/// outside the sample, before its first point or past its last.
+/// # Examples
 ///
 /// ```
 /// use tutti_soundfont_file::{Pcm, SampleFault};
 ///
 /// let pcm = Pcm::new((0..100_i16).collect::<Vec<_>>())?;
-/// assert_eq!(pcm.loop_range(), 8..92);
+/// assert_eq!(pcm.loop_range(), 8..92); // the widest loop allowed
 /// let pcm = pcm.looped(20..60)?;
 /// assert!(pcm.is_matched());
 /// assert_eq!(Pcm::new(vec![0_i16; 47]), Err(SampleFault::Short));
 /// # Ok::<(), SampleFault>(())
 /// ```
 ///
-/// A `Pcm` views its points where they are kept, so samples of one bank that were read from the
-/// same sample data share it, and a clone copies no points. Forcing the points around a loop
-/// changes what this sample reads there and nothing else.
+/// # The minimum lengths
+///
+/// A sample made here has at least 48 points, a loop of at least 32, and at least 8 points before
+/// the loop and after it (§6.3, §7.10). A sample that was read may break these and is kept as read:
+/// [`Sample::fault`] says which, and a written file never states it (see
+/// [`Bank::to_vec`](crate::Bank::to_vec)).
+///
+/// The loop's ends count from the first point, and the end is the point past the loop, which sounds
+/// the same as the one at its start. The zero points that follow a sample in a file are not part of
+/// it; the writer adds them (§6.1). A loop that was read may lie outside the sample.
+///
+/// # Memory
+///
+/// Samples of one bank that were read from the same points share them, and a clone copies none.
+/// Matching the points around a loop changes what this sample reads there and nothing else.
 #[derive(Clone)]
 pub struct Pcm {
     block: Block,
@@ -277,14 +296,19 @@ impl Pcm {
         }
     }
 
-    /// A sample with no loop set: its header states the widest loop it may have, 8 points in
-    /// from each end, and the points are kept as they are. [`looped`](Self::looped)
-    /// sets a loop and makes its points match.
+    /// Creates a sample of `points`, with no loop chosen.
+    ///
+    /// Its header then states the widest loop allowed, 8 points in from each end, and the points
+    /// are kept as they are. [`looped`](Self::looped) chooses a loop.
     ///
     /// # Errors
     ///
-    /// [`SampleFault::Short`] for fewer than 48 points, [`SampleFault::Long`] for more than 32
-    /// bits count.
+    /// Returns [`SampleFault::Short`] for fewer than 48 points, and [`SampleFault::Long`] for more
+    /// than 32 bits count.
+    ///
+    /// # Examples
+    ///
+    /// See [`Pcm`] for an example.
     pub fn new(points: impl Into<Points>) -> Result<Self, SampleFault> {
         let points = points.into();
         let length = check_length(points.len())?;
@@ -297,14 +321,27 @@ impl Pcm {
         ))
     }
 
-    /// The sample with the loop `range`, and its points made to match: the four on each side of
-    /// the loop's end, and the point at it, read as copies of those at its start, as §6.3 and
-    /// §7.10 have them forced.
+    /// Sets the loop to `range` and makes the points around it match.
+    ///
+    /// The four points on each side of the loop's end, and the point at it, then read as copies of
+    /// those at its start, as §6.3 and §7.10 ask.
     ///
     /// # Errors
     ///
-    /// The [`SampleFault`] of a loop of under 32 points, or with under 8 points before or after
+    /// Returns a [`SampleFault`] for a loop under 32 points, or with under 8 points before or after
     /// it.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_soundfont_file::{Pcm, SampleFault};
+    ///
+    /// let pcm = Pcm::new(vec![0_i16; 100])?;
+    /// assert_eq!(pcm.clone().looped(4..60), Err(SampleFault::LoopStart));
+    /// assert_eq!(pcm.clone().looped(20..40), Err(SampleFault::LoopLength));
+    /// assert_eq!(pcm.looped(20..96), Err(SampleFault::LoopEnd));
+    /// # Ok::<(), SampleFault>(())
+    /// ```
     pub fn looped(mut self, range: Range<u32>) -> Result<Self, SampleFault> {
         self.set_range(range)?;
         self.force();
@@ -343,13 +380,13 @@ impl Pcm {
         &self.block
     }
 
-    /// How many points the sample has.
+    /// Returns how many points the sample has.
     #[must_use]
     pub fn length(&self) -> u32 {
         self.length
     }
 
-    /// A copy of the points, as a file of this sample holds them.
+    /// Returns a copy of the points, as a file of this sample holds them.
     #[must_use]
     pub fn points(&self) -> Points {
         match self.runs() {
@@ -358,14 +395,15 @@ impl Pcm {
         }
     }
 
-    /// The loop, from its first point to the point past its last, counted from the sample's
-    /// first point.
+    /// Returns the loop, from its first point to the point past its last.
+    ///
+    /// Both count from the sample's first point.
     #[must_use]
     pub fn loop_range(&self) -> Range<i64> {
         self.range.clone()
     }
 
-    /// Whether the points around the loop's two ends are identical (§6.3).
+    /// Returns whether the points around the two ends of the loop are identical (§6.3).
     #[must_use]
     pub fn is_matched(&self) -> bool {
         self.forced
@@ -376,18 +414,30 @@ impl Pcm {
     }
 }
 
-/// The addresses of a sample in the ROM that `irom` names. What the ROM holds there is not
-/// known.
+/// Where a sample is in the ROM of a sound card, which `irom` names.
+///
+/// What the ROM holds there is not known.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RomSpan(PcmSpan);
 
 impl RomSpan {
-    /// The sample at `span`.
+    /// Creates the sample at `span`.
     ///
     /// # Errors
     ///
-    /// The [`SampleFault`] of a span or a loop under the minimum lengths, and
-    /// [`SampleFault::Bounds`] for an end before the start.
+    /// Returns [`SampleFault::Bounds`] for an end before the start, or the [`SampleFault`] of a
+    /// span or loop under the minimum lengths.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_soundfont_file::{PcmSpan, RomSpan, SampleFault};
+    ///
+    /// let span = PcmSpan { start: 0, end: 1000, loop_start: 100, loop_end: 900 };
+    /// assert_eq!(RomSpan::new(span)?.span(), span);
+    /// assert_eq!(RomSpan::new(PcmSpan { end: 40, ..span }), Err(SampleFault::Short));
+    /// # Ok::<(), SampleFault>(())
+    /// ```
     pub fn new(span: PcmSpan) -> Result<Self, SampleFault> {
         let length = span
             .end
@@ -411,18 +461,20 @@ impl RomSpan {
         Ok(Self(span))
     }
 
-    /// The four addresses.
+    /// Returns the four addresses.
     #[must_use]
     pub fn span(self) -> PcmSpan {
         self.0
     }
 }
 
-/// A sample rate, in hertz: any but 0, which §7.10 makes illegal.
+/// A sample rate in hertz: any but 0, which §7.10 makes illegal.
 ///
 /// §7.10 advises against a rate under 400 Hz or over 50,000 Hz, which some hardware cannot
-/// reproduce. That is advice about hardware: such a rate is kept and written as it is, and one
-/// that was read is listed as [`Change::ImpracticalRate`](crate::Change::ImpracticalRate).
+/// reproduce. Such a rate is kept and written as it is, and one that was read is listed as
+/// [`Change::ImpracticalRate`](crate::Change::ImpracticalRate).
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_soundfont_file::SampleHz;
@@ -446,7 +498,9 @@ pub enum Content {
     Rom(RomSpan),
 }
 
-/// A sample of a [`Bank`](crate::Bank). Its channel and link are the bank's to state: see
+/// One recording of a [`Bank`](crate::Bank).
+///
+/// Which side of a stereo pair it is, the bank records: see
 /// [`Bank::push_pair`](crate::Bank::push_pair).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sample {
@@ -464,9 +518,26 @@ pub struct Sample {
 }
 
 impl Sample {
-    /// The minimum of §7.10 the sample or the loop its header states breaks, if any: under 48
-    /// points, else a loop under 32 or with under 8 points of the sample before or after it.
-    /// Only a sample that was read can break one.
+    /// Returns the minimum length of §7.10 the sample or its header's loop breaks, if any.
+    ///
+    /// It is under 48 points, else a loop under 32, or with under 8 points before or after it. Only
+    /// a sample that was read can break one.
+    ///
+    /// # Examples
+    ///
+    /// A file whose loop starts at the very first point is kept, and flagged:
+    ///
+    /// ```
+    /// use tutti_soundfont_file::{Bank, InfoText, SampleFault, parse};
+    /// # let mut file = tutti_soundfont_file_testing::Bank::default();
+    /// # file.samples[0].points = [0, 48, 0, 40];
+    /// # let bytes = file.bytes();
+    ///
+    /// let (bank, _) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("test")?);
+    /// let (_, sample) = bank.samples().next().unwrap();
+    /// assert_eq!(sample.fault(), Some(SampleFault::LoopStart));
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[must_use]
     pub fn fault(&self) -> Option<SampleFault> {
         let (length, start, end) = self.length_and_loop();

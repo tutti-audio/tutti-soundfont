@@ -3,10 +3,28 @@
 use crate::info::Version;
 use crate::text::InfoText;
 
-/// The INFO list as it may be written (§5). `ifil` is not here: the writer derives it.
+/// The text that describes a [`Bank`](crate::Bank), as it is written to a file (§5).
+///
+/// The version number is not here: the writer picks it.
+///
+/// # Examples
+///
+/// Set the author and the date of a bank:
+///
+/// ```
+/// use tutti_soundfont_file::{Bank, BankInfo, InfoText};
+///
+/// let mut bank = Bank::new(InfoText::new("Saws")?);
+/// let mut info = bank.info().clone();
+/// info.engineers = Some(InfoText::new("Ada")?);
+/// info.date = Some(InfoText::date(1995, 5, 1)?);
+/// bank.set_info(info)?;
+/// assert_eq!(bank.info().date.as_ref().unwrap().as_str(), "May 1, 1995");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BankInfo {
-    /// `INAM`: the name of the bank, which §5.3 makes mandatory.
+    /// `INAM`: the name of the bank, which a file must have (§5.3).
     pub name: InfoText<255>,
     /// `isng`: the sound engine the bank was made for, `EMU8000` unless stated (§5.2).
     pub engine: InfoText<255>,
@@ -29,7 +47,18 @@ pub struct BankInfo {
 }
 
 impl BankInfo {
-    /// The list of a bank named `name`, for the `EMU8000`, with nothing else stated.
+    /// Creates the text of a bank named `name`, for the `EMU8000` engine, with nothing else stated.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_soundfont_file::{BankInfo, InfoText};
+    ///
+    /// let info = BankInfo::new(InfoText::new("Saws")?);
+    /// assert_eq!(info.engine.as_str(), "EMU8000");
+    /// assert!(info.comments.is_none());
+    /// # Ok::<(), tutti_soundfont_file::TextError>(())
+    /// ```
     #[must_use]
     pub fn new(name: InfoText<255>) -> Self {
         Self {

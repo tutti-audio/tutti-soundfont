@@ -4,21 +4,19 @@ use alloc::sync::Arc;
 use core::fmt;
 use core::ops::Range;
 
-/// A mono Ogg Vorbis stream that a version 3 file holds in place of a sample's points, with the
-/// sample's loop, counted in the points it decodes to.
+/// A compressed sample of a version 3 file: a mono Ogg Vorbis stream, and its loop.
 ///
-/// [`Bank::from_sf2`](crate::Bank::from_sf2) makes one of a compressed sample that was read, and
-/// a written file holds its [`bytes`](Self::bytes) as they are, so a sample that is not changed
-/// is not encoded again. `Pcm::compress`, with the `sf3` feature, makes one by encoding. Its
-/// audio cannot be changed: to change it, decode the bytes with an Ogg Vorbis decoder, make a
-/// [`Pcm`](crate::Pcm) of the result and compress that.
+/// [`Bank::from_sf2`](crate::Bank::from_sf2) makes one from a sample that was read, and a written
+/// file holds its [`bytes`](Self::bytes) unchanged. So a sample you do not change is not encoded
+/// again. `Pcm::compress`, with the `sf3` feature, makes one by encoding.
 ///
-/// Like a [`Pcm`](crate::Pcm), one made here meets the minimum lengths of §7.10 and one that was
-/// read may break them. That the points around the two ends of the loop be identical (§6.3) cannot be
-/// asked of a lossy stream.
+/// Its audio cannot be changed. To change it, decode the bytes with an Ogg Vorbis decoder, make a
+/// [`Pcm`](crate::Pcm) from the result and compress that.
 ///
-/// A clone copies no bytes, and samples of one bank that were read from the same bytes share
-/// them.
+/// One made here meets the minimum lengths of §7.10, and one that was read may break them. The
+/// points around a loop (§6.3) cannot be made identical in a lossy stream.
+///
+/// A clone copies no bytes, and samples of one bank that were read from the same bytes share them.
 #[derive(Clone)]
 pub struct Stream {
     block: Arc<[u8]>,
@@ -48,7 +46,7 @@ impl Stream {
         }
     }
 
-    /// The bytes of the Ogg Vorbis stream.
+    /// Returns the bytes of the Ogg Vorbis stream.
     #[must_use]
     pub fn bytes(&self) -> &[u8] {
         &self.block[self.first..self.first + self.size]
@@ -59,13 +57,13 @@ impl Stream {
         &self.block
     }
 
-    /// How many points the stream decodes to.
+    /// Returns how many points the stream decodes to.
     #[must_use]
     pub fn length(&self) -> u32 {
         self.length
     }
 
-    /// The loop, from its first point to the point past its last.
+    /// Returns the loop, from its first point to the point past its last.
     #[must_use]
     pub fn loop_range(&self) -> Range<i64> {
         self.range.clone()

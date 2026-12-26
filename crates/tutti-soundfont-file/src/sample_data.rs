@@ -13,20 +13,47 @@ use tutti_units::Samples;
 /// The first minor version whose `sm24` counts (§6.2), of major version 2 and 3 alike.
 const WIDE_MINOR: u16 = 4;
 
-/// The sample data of a bank, borrowed from the file: the 16-bit points of `smpl` and, when
-/// §6.2 lets it count, one low byte per point from `sm24`.
+/// The sample points of a file that was read.
 ///
-/// `sm24` counts when the file is version 2.04 or later, has `smpl`, and the chunk's size is
-/// half that of `smpl`, plus one byte when that half is odd (§6.2). The extra byte is read as
-/// part of the chunk's own size, not only the RIFF pad that follows it.
+/// A *point* is one number of a recording. The `smpl` chunk holds 16 bits of each, and the optional
+/// `sm24` chunk 8 more, which makes 24-bit points (§6). The data is borrowed from the file.
 ///
-/// In a version 3 file `smpl` may hold compressed streams beside the PCM points, which come
-/// first. [`points`](Self::points) reads the whole chunk as points, so only the ranges a
-/// [`PcmSpan`](crate::PcmSpan) names are samples; a stream's bytes come from
-/// [`stream`](Self::stream). `sm24` counts in a version 3 file from minor version 4, at the
-/// same size; its bytes beside the streams mean nothing. The description of the format suggests
-/// that a writer may give it only the PCM points; such a chunk is listed as
-/// [`LowBytesFault::Size`].
+/// # Examples
+///
+/// The samples of a file lie one after another, each followed by 46 zero points (§6.1):
+///
+/// ```
+/// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+/// let bank = tutti_soundfont_file::parse(&bytes)?;
+/// let data = bank.sample_data();
+///
+/// assert_eq!(data.frames().get(), 48 + 46); // one sample of 48 points
+/// assert_eq!(data.points().take(3).collect::<Vec<_>>(), [1, 2, 3]);
+/// assert!(data.wide_points().is_none()); // no sm24 chunk
+/// # Ok::<(), tutti_soundfont_file::ParseError>(())
+/// ```
+///
+/// # When `sm24` counts
+///
+/// It counts when all of these hold (§6.2):
+///
+/// - The file is version 2.04 or later.
+/// - The file has `smpl`.
+/// - The size of `sm24` is half that of `smpl`, plus one byte when that half is odd. The extra byte
+///   is read as part of the chunk's own size, not only the pad that follows it.
+///
+/// Otherwise it is listed as [`Ignored::LowBytes`], and the points have
+/// 16 bits.
+///
+/// # In a version 3 file
+///
+/// `smpl` may hold compressed streams after the points. [`points`](Self::points) reads the whole
+/// chunk as points, so only the ranges a [`PcmSpan`](crate::PcmSpan) names are samples. A stream's
+/// bytes come from [`stream`](Self::stream).
+///
+/// `sm24` counts from minor version 4, at the same size; its bytes beside the streams mean nothing.
+/// The description of version 3 suggests a writer may give it only the points. Such a chunk is
+/// listed as [`LowBytesFault::Size`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SampleData<'a> {
     /// The points of `smpl`, little-endian.
@@ -38,13 +65,34 @@ pub struct SampleData<'a> {
 }
 
 impl<'a> SampleData<'a> {
-    /// The number of sample data points.
+    /// Returns the number of points.
     #[must_use]
     pub fn frames(&self) -> Samples {
         Samples::new(self.high.len())
     }
 
-    /// The bytes of a compressed sample, or `None` if its range is empty or outside `smpl`.
+    /// Returns the bytes of a compressed sample, or `None` if its range is empty or outside `smpl`.
+    ///
+    /// # Examples
+    ///
+    /// A range past the data gives nothing:
+    ///
+    /// ```
+    /// use tutti_soundfont_file::CompressedSpan;
+    ///
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// let bank = tutti_soundfont_file::parse(&bytes)?;
+    /// let span = CompressedSpan {
+    ///     first_byte: 0,
+    ///     end_byte: 4,
+    ///     decoded_loop_start: 0,
+    ///     decoded_loop_end: 0,
+    /// };
+    /// assert_eq!(bank.sample_data().stream(span), Some(&[1, 0, 2, 0][..]));
+    /// let outside = CompressedSpan { end_byte: 1_000, ..span };
+    /// assert_eq!(bank.sample_data().stream(outside), None);
+    /// # Ok::<(), tutti_soundfont_file::ParseError>(())
+    /// ```
     #[must_use]
     pub fn stream(&self, span: CompressedSpan) -> Option<&'a [u8]> {
         self.bytes
@@ -77,18 +125,20 @@ impl<'a> SampleData<'a> {
         )
     }
 
-    /// The least significant byte of each 24-bit point, from `sm24`.
+    /// Returns the low 8 bits of each 24-bit point, from `sm24`, when it counts.
     #[must_use]
     pub fn low_bytes(&self) -> Option<&'a [u8]> {
         self.low
     }
 
-    /// The 16-bit points of `smpl` (§6.1). With `sm24` these are the upper 16 bits.
+    /// Returns the 16-bit points of `smpl` (§6.1).
+    ///
+    /// With `sm24` these are the upper 16 bits of each point. See [`SampleData`] for an example.
     pub fn points(&self) -> impl ExactSizeIterator<Item = i16> + 'a {
         self.high.iter().map(|&point| i16::from_le_bytes(point))
     }
 
-    /// The 24-bit points, `smpl` above `sm24` (§6.2), when `sm24` counts.
+    /// Returns the 24-bit points, or `None` when `sm24` does not count (§6.2).
     pub fn wide_points(&self) -> Option<impl ExactSizeIterator<Item = I24> + 'a> {
         let pairs = self.high.iter().zip(self.low?);
         Some(pairs.map(|(&[mid, high], &low)| I24::from_le_bytes([low, mid, high])))

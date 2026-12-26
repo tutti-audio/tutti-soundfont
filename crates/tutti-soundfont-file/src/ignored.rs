@@ -46,9 +46,28 @@ impl fmt::Display for LowBytesFault {
 
 /// One thing that was skipped or replaced while reading (§10.2 to §10.7).
 ///
+/// [`Sf2::ignored`](crate::Sf2::ignored) lists them. Each prints as a sentence you can show a user.
+///
 /// A `record` is the index of a record in the chunk the variant concerns: the generator chunk
-/// (`pgen`, `igen`) for a generator, the modulator chunk (`pmod`, `imod`) for a modulator, the
-/// bag chunk (`pbag`, `ibag`) for a zone, and `phdr`, `inst` or `shdr` otherwise.
+/// (`pgen`, `igen`) for a generator, the modulator chunk (`pmod`, `imod`) for a modulator, the bag
+/// chunk (`pbag`, `ibag`) for a zone, and `phdr`, `inst` or `shdr` otherwise.
+///
+/// # Examples
+///
+/// A file whose sample states a rate of 0 still loads, and says so:
+///
+/// ```
+/// use tutti_soundfont_file::{Ignored, parse};
+/// # let mut file = tutti_soundfont_file_testing::Bank::default();
+/// # file.samples[0].rate = 0;
+/// # let bytes = file.bytes();
+///
+/// let bank = parse(&bytes)?;
+/// assert_eq!(bank.ignored(), [Ignored::SampleRate { record: 0 }]);
+/// assert_eq!(bank.samples()[0].sample_rate.get(), 400.0);
+/// assert_eq!(bank.ignored()[0].to_string(), "shdr record 0 has a rate of 0, read as 400 Hz");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum Ignored {

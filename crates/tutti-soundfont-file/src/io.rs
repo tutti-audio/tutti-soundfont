@@ -21,7 +21,7 @@ pub enum WriteError {
     Io(#[from] io::Error),
 }
 
-/// Why [`Bank::read`] failed.
+/// Why [`Bank::read`] or [`Records::read`](crate::Records::read) failed.
 #[derive(Debug, thiserror::Error)]
 #[non_exhaustive]
 pub enum ReadError {
@@ -34,13 +34,31 @@ pub enum ReadError {
 }
 
 impl Bank {
-    /// Writes the bytes of [`to_vec`](Self::to_vec) to `sink` and flushes it, without holding
-    /// them all at once, and answers its changes. A `&mut` writer is a writer too.
+    /// Writes the bank to `sink` as a file, flushes it, and returns the changes of
+    /// [`to_vec`](Self::to_vec).
+    ///
+    /// The bytes are those of `to_vec`, written without holding them all at once. A `&mut` writer
+    /// is a writer too.
     ///
     /// # Errors
     ///
-    /// [`WriteError::Encode`] as [`to_vec`](Self::to_vec), before the first byte, and
-    /// [`WriteError::Io`] for the writer's error.
+    /// Returns [`WriteError::Encode`] for what `to_vec` refuses, before the first byte is written,
+    /// and [`WriteError::Io`] for the writer's error.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// # use tutti_soundfont_file::{Bank, InfoText, parse};
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    /// // A bank of one preset, one instrument and one sample of 48 points.
+    /// # let (mut bank, _) = Bank::from_sf2(&parse(&bytes)?, InfoText::new("test")?);
+    /// let mut file = Vec::new();
+    /// bank.write(&mut file)?;
+    /// let (again, changes) = Bank::read(&file[..], InfoText::new("test")?)?;
+    /// assert!(changes.is_empty());
+    /// assert_eq!(again, bank);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
     #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
     pub fn write<W: Write>(&self, mut sink: W) -> Result<Vec<Change>, WriteError> {
         let plan = self.plan()?;
@@ -49,13 +67,19 @@ impl Bank {
         Ok(plan.changes())
     }
 
-    /// Reads a whole file from `source` into a bank: [`parse`], then
-    /// [`from_sf2`](Self::from_sf2), whose list of changes and use of `name` these are.
+    /// Reads a whole file from `source` into a bank.
+    ///
+    /// It is [`parse`] followed by [`from_sf2`](Self::from_sf2): the changes and the use of `name`
+    /// are those of the latter.
     ///
     /// # Errors
     ///
-    /// [`ReadError::Io`] for the reader's error, and [`ReadError::Parse`] for a file that is
-    /// refused.
+    /// Returns [`ReadError::Io`] for the reader's error, and [`ReadError::Parse`] for a file that
+    /// is refused.
+    ///
+    /// # Examples
+    ///
+    /// See [`write`](Self::write) for an example.
     #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
     pub fn read<R: Read>(
         mut source: R,

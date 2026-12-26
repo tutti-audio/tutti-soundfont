@@ -6,12 +6,24 @@ use alloc::string::String;
 use core::fmt;
 use core::str::Utf8Error;
 
-/// The bytes of a text field up to its terminator: a name, or a string of the INFO list. Like a
-/// [`CStr`](core::ffi::CStr), it promises no encoding.
+/// A string from a file: a name, or a line about the bank.
 ///
-/// [`Display`](fmt::Display) writes the bytes as
-/// [`escape_ascii`](slice::escape_ascii) does, so that any field can be printed;
-/// [`to_str`](Self::to_str) and [`to_string_lossy`](Self::to_string_lossy) read them as UTF-8.
+/// It is the bytes up to the first zero byte. Like a [`CStr`](core::ffi::CStr), it promises no
+/// encoding, so [`Display`](fmt::Display) writes odd bytes as escapes.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_soundfont_file::Name;
+///
+/// let name = Name::new("Saw")?;
+/// let text = name.as_text();
+/// assert_eq!(text.to_bytes(), b"Saw");
+/// assert_eq!(text.to_str()?, "Saw");
+/// assert_eq!(text.to_string_lossy(), "Saw");
+/// assert_eq!(text.to_string(), "Saw");
+/// # Ok::<(), Box<dyn std::error::Error>>(())
+/// ```
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Text<'a>(&'a [u8]);
 
@@ -21,22 +33,30 @@ impl<'a> Text<'a> {
         Self(field.split(|&b| b == 0).next().unwrap_or_default())
     }
 
-    /// The bytes, without the terminator.
+    /// Returns the bytes, without the terminator.
+    ///
+    /// See [`Text`] for an example.
     #[must_use]
     pub fn to_bytes(self) -> &'a [u8] {
         self.0
     }
 
-    /// The text, if it is UTF-8.
+    /// Returns the text, if it is UTF-8.
     ///
     /// # Errors
     ///
-    /// A [`Utf8Error`] for bytes that are not.
+    /// Returns a [`Utf8Error`] if the bytes are not UTF-8.
+    ///
+    /// # Examples
+    ///
+    /// See [`Text`] for an example.
     pub fn to_str(self) -> Result<&'a str, Utf8Error> {
         core::str::from_utf8(self.0)
     }
 
-    /// The text, with U+FFFD in place of what is not UTF-8. It borrows when nothing is replaced.
+    /// Returns the text with U+FFFD in place of what is not UTF-8.
+    ///
+    /// It borrows when nothing is replaced. See [`Text`] for an example.
     #[must_use]
     pub fn to_string_lossy(self) -> Cow<'a, str> {
         String::from_utf8_lossy(self.0)
@@ -55,7 +75,7 @@ impl fmt::Debug for Text<'_> {
     }
 }
 
-/// Why a text cannot be written.
+/// Why a string cannot be written to a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[non_exhaustive]
 pub enum TextError {
@@ -98,18 +118,31 @@ impl TextError {
     }
 }
 
-/// A string of the INFO list as it may be written (§5): ASCII, not empty, with no zero byte and
-/// at most `N` bytes. `N` leaves room for the terminator: 255 for every string but the comment,
-/// which has 65,535.
+/// A line about a bank that is safe to write: its name, its author, a comment.
+///
+/// It is ASCII, not empty, has no zero byte and is at most `N` bytes (§5). `N` leaves room for the
+/// terminator: 255 for each string but the comment, which has 65535.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InfoText<const N: usize>(String);
 
 impl<const N: usize> InfoText<N> {
-    /// The string `text`.
+    /// Creates a string from `text`.
     ///
     /// # Errors
     ///
-    /// A [`TextError`] for text that is empty, over `N` bytes, not ASCII or with a zero byte.
+    /// Returns a [`TextError`] if `text` is empty, over `N` bytes, not ASCII or has a zero byte.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_soundfont_file::{InfoText, TextError};
+    ///
+    /// assert_eq!(InfoText::<255>::new("Saws")?.as_str(), "Saws");
+    /// assert_eq!(InfoText::<255>::new(""), Err(TextError::Empty));
+    /// assert_eq!(InfoText::<2>::new("Saws"), Err(TextError::TooLong { limit: 2 }));
+    /// assert_eq!(InfoText::<255>::new("Ωmega"), Err(TextError::NotAscii));
+    /// # Ok::<(), TextError>(())
+    /// ```
     pub fn new(text: &str) -> Result<Self, TextError> {
         if text.is_empty() {
             return Err(TextError::Empty);
@@ -118,7 +151,7 @@ impl<const N: usize> InfoText<N> {
         Ok(Self(String::from(text)))
     }
 
-    /// The string.
+    /// Returns the string.
     #[must_use]
     pub fn as_str(&self) -> &str {
         &self.0
@@ -146,13 +179,22 @@ impl InfoText<255> {
         Self(String::from("EMU8000"))
     }
 
-    /// A date of creation as §5.6 has it by convention: the month's English name, the day, a
-    /// comma and the year, as in `May 1, 1995`.
+    /// Creates a date of creation in the usual form, as in `May 1, 1995` (§5.6).
     ///
     /// # Errors
     ///
-    /// [`TextError::Date`] for a `month` outside 1 to 12, or a `day` that month does not have in
-    /// `year`.
+    /// Returns [`TextError::Date`] if `month` is not 1 to 12, or if that month of `year` has no
+    /// such `day`.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_soundfont_file::{InfoText, TextError};
+    ///
+    /// assert_eq!(InfoText::date(2000, 2, 29)?.as_str(), "February 29, 2000"); // a leap year
+    /// assert_eq!(InfoText::date(1900, 2, 29), Err(TextError::Date)); // not one
+    /// # Ok::<(), TextError>(())
+    /// ```
     pub fn date(year: u16, month: u8, day: u8) -> Result<Self, TextError> {
         let (name, mut days) = *usize::from(month)
             .checked_sub(1)
@@ -169,15 +211,26 @@ impl InfoText<255> {
         Self::new(&format!("{name} {day}, {year}"))
     }
 
-    /// The tools of a bank as §5.11 has them by convention: the tool that created it, a colon,
-    /// and the tool that last modified it. The creating tool passes an empty `modifier`; each
-    /// tool that changes the bank later keeps `creator` and passes its own name. A name
-    /// includes the tool's revision.
+    /// Creates the line that names the tools of a bank, `creator:modifier` (§5.11).
+    ///
+    /// `creator` made the bank and `modifier` last changed it. A new bank has an empty `modifier`.
+    /// A tool that changes a bank keeps `creator` and passes its own name, with its revision.
     ///
     /// # Errors
     ///
-    /// A [`TextError`] for an empty `creator`, a colon in either name, or a string that cannot be
-    /// written.
+    /// Returns a [`TextError`] if `creator` is empty, if either name has a colon, or if the line
+    /// cannot be written.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_soundfont_file::{InfoText, TextError};
+    ///
+    /// assert_eq!(InfoText::tools("Maker 1.0", "")?.as_str(), "Maker 1.0:");
+    /// assert_eq!(InfoText::tools("Maker 1.0", "Fixer 2")?.as_str(), "Maker 1.0:Fixer 2");
+    /// assert_eq!(InfoText::tools("a:b", ""), Err(TextError::Colon));
+    /// # Ok::<(), TextError>(())
+    /// ```
     pub fn tools(creator: &str, modifier: &str) -> Result<Self, TextError> {
         if creator.is_empty() {
             return Err(TextError::Empty);

@@ -14,7 +14,7 @@ use core::ops::Index;
 use std::io::{Read, Seek};
 use tutti_units::Samples;
 
-/// Where a bank's sample data is in its file (§6).
+/// Where a file keeps its sample points (§6).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct SampleDataAt {
@@ -27,14 +27,32 @@ pub struct SampleDataAt {
     pub sm24: Option<u64>,
 }
 
-/// The records of a bank whose sample data was left in the file: what [`parse`](crate::parse)
-/// reads apart from the points themselves, for a player that reads those as it needs them.
+/// A bank's records, read from a file that keeps its sample points.
 ///
-/// The presets, instruments, sample headers and what was ignored are what
-/// [`parse`](crate::parse) gives for the same file, with one difference: a compressed stream of
-/// a version 3 bank is not looked at, so no
-/// [`Ignored::StreamBounds`] or
-/// [`Ignored::StreamLoop`] is listed.
+/// Use it to play from disk: it reads everything [`parse`](crate::parse) does except the points
+/// themselves, which a player reads as it needs them.
+///
+/// The presets, instruments, sample headers and ignored faults are those `parse` gives for the same
+/// file, with one difference. A compressed stream of a version 3 bank is not looked at, so no
+/// [`Ignored::StreamBounds`] or [`Ignored::StreamLoop`] is listed.
+///
+/// # Examples
+///
+/// Find where a file's points start, without reading them:
+///
+/// ```
+/// use std::io::Cursor;
+/// use tutti_soundfont_file::Records;
+///
+/// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+/// let records = Records::read(Cursor::new(&bytes))?;
+/// let data = records.sample_data();
+/// assert_eq!(records.presets().len(), 1);
+/// assert_eq!(data.points.get(), 94);
+/// // The first point is the number 1, stored little-endian.
+/// assert_eq!(bytes[data.smpl as usize..][..2], [1, 0]);
+/// # Ok::<(), tutti_soundfont_file::ReadError>(())
+/// ```
 #[derive(Debug, Clone)]
 pub struct Records {
     version: Version,
@@ -46,13 +64,18 @@ pub struct Records {
 }
 
 impl Records {
-    /// Reads the bank in `source`: its chunk headers, its INFO list and its records. A `&mut`
-    /// reader is a reader too.
+    /// Reads the chunk headers, the INFO list and the records of the bank in `source`.
+    ///
+    /// A `&mut` reader is a reader too.
     ///
     /// # Errors
     ///
-    /// [`ReadError::Io`] for the source's error, and [`ReadError::Parse`] as
+    /// Returns [`ReadError::Io`] for the source's error, and [`ReadError::Parse`] as
     /// [`parse`](crate::parse) gives it for the same file.
+    ///
+    /// # Examples
+    ///
+    /// See [`Records`] for an example.
     #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
     pub fn read<R: Read + Seek>(mut source: R) -> Result<Self, ReadError> {
         let source = &mut source;
@@ -86,37 +109,37 @@ impl Records {
         })
     }
 
-    /// The version of the format the file follows (§5.1).
+    /// Returns the version of the format the file follows (§5.1).
     #[must_use]
     pub fn version(&self) -> Version {
         self.version
     }
 
-    /// Where the sample data is in the file.
+    /// Returns where the sample points are in the file.
     #[must_use]
     pub fn sample_data(&self) -> SampleDataAt {
         self.data
     }
 
-    /// The presets that have a zone, as [`Sf2::presets`](crate::Sf2::presets).
+    /// Returns the presets that have a zone, as [`Sf2::presets`](crate::Sf2::presets).
     #[must_use]
     pub fn presets(&self) -> &[Preset] {
         &self.presets
     }
 
-    /// The instruments, as [`Sf2::instruments`](crate::Sf2::instruments).
+    /// Returns the instruments, as [`Sf2::instruments`](crate::Sf2::instruments).
     #[must_use]
     pub fn instruments(&self) -> &[Instrument] {
         &self.instruments
     }
 
-    /// The sample headers, as [`Sf2::samples`](crate::Sf2::samples).
+    /// Returns the sample headers, as [`Sf2::samples`](crate::Sf2::samples).
     #[must_use]
     pub fn samples(&self) -> &[SampleHeader] {
         &self.samples
     }
 
-    /// What was skipped or replaced, in file order.
+    /// Returns what was skipped or replaced, in file order.
     #[must_use]
     pub fn ignored(&self) -> &[Ignored] {
         &self.ignored

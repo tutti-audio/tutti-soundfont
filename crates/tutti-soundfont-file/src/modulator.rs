@@ -11,34 +11,40 @@ use tutti_midi1::U7;
 /// The destination bit that marks a link to another modulator (§7.4).
 const LINK_DESTINATION: u16 = 0x8000;
 
-/// A Control Change that may be a modulator source: not 0, 6, 32 to 63, 98 to 101 or 120 to
-/// 127 (§8.2.1).
+/// The number of a MIDI Control Change that a modulator may read.
+///
+/// Some numbers have other jobs and are refused: 0, 6, 32 to 63, 98 to 101 and 120 to 127 (§8.2.1).
+///
+/// # Examples
 ///
 /// ```
 /// use tutti_midi1::U7;
 /// use tutti_soundfont_file::SourceController;
 ///
-/// assert!(SourceController::new(U7::new(7).unwrap()).is_some());
-/// assert!(SourceController::new(U7::new(6).unwrap()).is_none());
+/// let volume = SourceController::new(U7::new(7).unwrap()).unwrap();
+/// assert_eq!(volume.get().get(), 7);
+/// assert!(SourceController::new(U7::new(6).unwrap()).is_none()); // Data Entry
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SourceController(U7);
 
 impl SourceController {
-    /// The controller `number`, or `None` if it is illegal as a source.
+    /// Creates the source controller `number`, or `None` if it may not be a source.
+    ///
+    /// See [`SourceController`] for an example.
     #[must_use]
     pub fn new(number: U7) -> Option<Self> {
         (!matches!(number.get(), 0 | 6 | 32..=63 | 98..=101 | 120..=127)).then_some(Self(number))
     }
 
-    /// The controller number.
+    /// Returns the controller number.
     #[must_use]
     pub fn get(self) -> U7 {
         self.0
     }
 }
 
-/// What a source reads (§8.2.1).
+/// What a modulator source reads, such as the velocity or a knob (§8.2.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Controller {
     /// No controller: its output is 1.
@@ -79,11 +85,11 @@ pub enum Polarity {
     Bipolar,
 }
 
-/// The shape of a source's mapping (§8.2.4).
+/// The shape of the curve from a source's value to its effect (§8.2.4).
 ///
-/// §8.2.4 puts the type in bits 10 to 15 and has a modulator ignored when any of bits 11 to 15
-/// is set, yet it then defines types 2 and 3, which set bit 11. The list of types is followed:
-/// a type above 3 is unknown, and ignores the modulator.
+/// §8.2.4 puts the type in bits 10 to 15 and has a modulator ignored when any of bits 11 to 15 is
+/// set, yet it then defines types 2 and 3, which set bit 11. The list of types is followed: a type
+/// above 3 is unknown, and the modulator is ignored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Curve {
     /// Type 0.
@@ -96,7 +102,9 @@ pub enum Curve {
     Switch,
 }
 
-/// A modulator source (`SFModulator`, §8.2).
+/// One input of a modulator: what to read, and how to shape it (§8.2).
+///
+/// See [the crate's quick start](crate#quick-start) for an example.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Source {
     /// What is read.
@@ -151,19 +159,32 @@ impl Source {
     }
 }
 
-/// The index of a modulator in its zone's list.
+/// The place of a modulator in its zone's list.
+///
+/// One modulator can feed another, which then names it by this.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_soundfont_file::{Destination, ModulatorIndex};
+///
+/// let into_second = Destination::Link(ModulatorIndex::new(1));
+/// assert_eq!(ModulatorIndex::new(1).get(), 1);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ModulatorIndex(usize);
 
 impl ModulatorIndex {
-    /// The modulator at `position` of the zone's `modulators`. A [`Bank`](crate::Bank) refuses
-    /// a zone with a link past its list.
+    /// Creates the index of the modulator at `position` of the zone's `modulators`.
+    ///
+    /// A [`Bank`](crate::Bank) refuses a zone with a link past its list. See [`ModulatorIndex`] for
+    /// an example.
     #[must_use]
     pub fn new(position: usize) -> Self {
         Self(position)
     }
 
-    /// The position in the zone's `modulators`.
+    /// Returns the position in the zone's `modulators`.
     #[must_use]
     pub fn get(self) -> usize {
         self.0
@@ -194,11 +215,20 @@ pub enum Transform {
     Absolute,
 }
 
-/// A modulator of one zone (`sfModList`, §7.4; `sfInstModList`, §7.8).
+/// A rule that lets something played move a setting (§7.4, §7.8).
 ///
-/// Within a zone no two state the same source, destination and amount source, every link
-/// destination leads to a modulator whose source is `link`, every such modulator is linked to,
-/// and the links have no circle.
+/// Its output is `amount`, scaled by what [`source`](Self::source) and
+/// [`amount_source`](Self::amount_source) read, and added to the destination. See
+/// [the crate's quick start](crate#quick-start) for an example.
+///
+/// # Rules within a zone
+///
+/// A file and a [`Bank`](crate::Bank) keep these:
+///
+/// - No two modulators have the same source, destination and amount source.
+/// - A link leads to a modulator whose source is [`Controller::Link`].
+/// - Every modulator with that source has something linked to it.
+/// - Links make no circle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Modulator {
     /// The source.

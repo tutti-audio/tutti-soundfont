@@ -13,8 +13,19 @@ const STRING: usize = 256;
 /// The limit of the comment's size (§5.10).
 const COMMENT: usize = 65_536;
 
-/// A `major.minor` version (`sfVersionTag`, §5.1, §5.5): version 2.11 has `minor` 11, and 2.04
-/// has `minor` 4.
+/// A version number, `major.minor` (§5.1, §5.5).
+///
+/// Version 2.04 has a `minor` of 4, and 2.11 has 11. Versions order as numbers do.
+///
+/// # Examples
+///
+/// ```
+/// use tutti_soundfont_file::Version;
+///
+/// let old = Version { major: 2, minor: 1 };
+/// let new = Version { major: 2, minor: 4 };
+/// assert!(old < new);
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Version {
     /// The number left of the point.
@@ -23,20 +34,24 @@ pub struct Version {
     pub minor: u16,
 }
 
-/// The INFO list of a bank (§5). A string is a [`Text`]: its bytes up to the first zero byte.
+/// The text that describes a bank, as a file that was read states it (§5).
+///
+/// Each string is a [`Text`]: its bytes up to the first zero byte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Info<'a> {
-    /// `ifil`: the version of the format the file follows. Its `major` is 2, or 3 for a bank
-    /// that may hold compressed samples.
-    pub version: Version,
-    /// `isng`: the sound engine the bank was made for, `EMU8000` when the chunk is absent or
-    /// unterminated.
+    /// The version of the format the file follows.
     ///
-    /// §5.2 also calls for `EMU8000` when the engine named is not one the reader knows. The
-    /// specification names no other engine, and which ones are known depends on the synthesizer, so a
-    /// terminated name is given here as written, and the synthesizer assumes `EMU8000` for one
-    /// it does not know. Names are case-sensitive.
+    /// Its `major` is 2, or 3 for a bank that may hold compressed samples.
+    pub version: Version,
+    /// The sound chip or engine the bank was made for.
+    ///
+    /// It reads as `EMU8000` when the file states none, or a string with no terminator.
+    ///
+    /// §5.2 also asks for `EMU8000` when the engine named is unknown to the reader. The
+    /// specification names no other, and which are known depends on the synthesizer. So a
+    /// terminated name is given as written, and the synthesizer assumes `EMU8000` for one it does
+    /// not know. Names are case-sensitive.
     pub engine: Text<'a>,
     /// `INAM`: the name of the bank.
     pub name: Option<Text<'a>>,
