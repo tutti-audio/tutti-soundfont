@@ -42,11 +42,11 @@ tutti-vorbis = { git = "https://github.com/tutti-audio/tutti-audio-formats", rev
 # `I24`, the 24-bit sample point.
 tutti-buffers = { git = "https://github.com/tutti-audio/tutti-buffers", rev = "c7a169b9d93cc75959d4bd389025eefb3ce7f18a", version = "0.1.0", default-features = false }
 # `U7` and `NoteNumber`.
-tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "16dc69d9259ecd2157a983da3e281901acc1f15e", version = "0.1.0", default-features = false }
+tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d361eac8f261bba60dfaf7f31cbbe60b7934d824", version = "0.1.0", default-features = false }
 # `no_std`: the `Error` derive of the error types, with core's `Error`.
 thiserror = { version = "2", default-features = false }
 # `ControllerState`, a channel's controllers, and SoundFont's NRPN values.
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "16dc69d9259ecd2157a983da3e281901acc1f15e", version = "0.1.0", default-features = false }
+tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d361eac8f261bba60dfaf7f31cbbe60b7934d824", version = "0.1.0", default-features = false }
 # The concave and convex curves.
 tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "673c139b126698375227fd033d207f1cf37760c2", version = "0.1.0" }
 # `Serialize` and `Deserialize` behind the opt-in `serde` feature; `alloc` keeps the crate `no_std`.
