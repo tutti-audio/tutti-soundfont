@@ -29,9 +29,9 @@ pub fn page(flags: u8, position: i64, body: &[u8]) -> Vec<u8> {
     out
 }
 
-/// The shape of an Ogg Vorbis stream of `frames` samples: a first page that opens with the
-/// Vorbis identification signature, the version and one channel, a page of more than one segment, and an end-of-stream page
-/// whose granule position is `frames`. Nothing of it can be decoded.
+/// The shape of an Ogg Vorbis stream of `frames` samples: a first page that opens with the Vorbis
+/// identification signature, the version and one channel, a page of more than one segment, and an
+/// end-of-stream page whose granule position is `frames`. Nothing of it can be decoded.
 pub fn stream(frames: i64) -> Vec<u8> {
     [
         page(2, 0, b"\x01vorbis\0\0\0\0\x01\0"),
