@@ -16,27 +16,21 @@ Play SoundFont files: load recorded instruments from a file and turn notes into 
 ```toml
 [dependencies]
 tutti-soundfont = { git = "https://github.com/tutti-audio/tutti-soundfont" }
-tutti-soundfont-file = { git = "https://github.com/tutti-audio/tutti-soundfont" }
-tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d361eac8f261bba60dfaf7f31cbbe60b7934d824" }
-tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "d361eac8f261bba60dfaf7f31cbbe60b7934d824" }
-tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "3c1b1b05e59207b4966eac702d26c956ed9b8d39" }
 ```
-
-Each `rev` must be the one in this repository's [`Cargo.toml`](https://github.com/tutti-audio/tutti-soundfont/blob/main/Cargo.toml), or Cargo builds two copies of a crate whose types do not match.
 
 Play one note of a file:
 
 ```rust,no_run
-use tutti_midi1::U7;
-use tutti_midi1::channel_voice::NoteNumber;
+use tutti_soundfont::tutti_midi1::U7;
+use tutti_soundfont::tutti_midi1::channel_voice::NoteNumber;
+use tutti_soundfont::tutti_ump::controller_state::{ControllerState, InitialValues};
+use tutti_soundfont::tutti_units::{Cents, SampleRate, Semitones};
 use tutti_soundfont::{Bank, Mix, Outputs, PresetBank, Strike, Voice, VoiceSettings, Window};
-use tutti_ump::controller_state::{ControllerState, InitialValues};
-use tutti_units::{Cents, SampleRate, Semitones};
 
 /// One second of A4 on the first piano of the file at `path`, left and right.
 fn play(path: &str) -> Result<[Vec<f32>; 2], Box<dyn std::error::Error>> {
     let bytes = std::fs::read(path)?;
-    let bank = Bank::new(&tutti_soundfont_file::parse(&bytes)?)?;
+    let bank = Bank::new(&tutti_soundfont::tutti_soundfont_file::parse(&bytes)?)?;
     let preset = bank
         .preset(PresetBank::new(0).unwrap(), U7::new(0).unwrap())
         .ok_or("no preset 0")?;

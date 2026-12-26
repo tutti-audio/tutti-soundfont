@@ -72,10 +72,6 @@ The sibling tutti-audio repositories are git dependencies, pinned by revision. `
 one revision of each repository, or the types do not unify; `cargo xtask check-revisions` checks
 it.
 
-The `[dependencies]` blocks of `README.md` and `crates/tutti-soundfont/README.md` name the
-revisions of tutti-midi-spec and tutti-units. Move them together with the ones in `Cargo.toml`.
-No check compares them.
-
 ## Documentation
 
 The crates' README examples are compiled by `cargo test`. The one in the root `README.md` is the

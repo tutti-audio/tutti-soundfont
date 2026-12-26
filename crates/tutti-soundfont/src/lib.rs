@@ -14,9 +14,9 @@
 //! *preset* (what a player picks):
 //!
 //! ```
-//! use tutti_midi1::U7;
-//! use tutti_midi1::channel_voice::NoteNumber;
-//! use tutti_soundfont_file::{
+//! use tutti_soundfont::tutti_midi1::U7;
+//! use tutti_soundfont::tutti_midi1::channel_voice::NoteNumber;
+//! use tutti_soundfont::tutti_soundfont_file::{
 //!     Bank as FileBank, Content, InfoText, Instrument, InstrumentZone, Name, Pcm, Preset,
 //!     PresetZone, Sample, SampleGenerators, SampleMode, parse,
 //! };
@@ -58,9 +58,9 @@
 //! let (bytes, _) = file.to_vec()?;
 //!
 //! // From here on, this is what a player does.
+//! use tutti_soundfont::tutti_ump::controller_state::{ControllerState, InitialValues};
+//! use tutti_soundfont::tutti_units::{Cents, SampleRate, Semitones};
 //! use tutti_soundfont::{Bank, Mix, Outputs, PresetBank, Strike, Voice, VoiceSettings, Window};
-//! use tutti_ump::controller_state::{ControllerState, InitialValues};
-//! use tutti_units::{Cents, SampleRate, Semitones};
 //!
 //! // Load the bank, then find program 0 of bank 0.
 //! let bank = Bank::new(&parse(&bytes)?)?;
@@ -176,6 +176,9 @@
 //! - `serde` (off by default): `Serialize` and `Deserialize` for [`PresetBank`], for
 //!   [`StreamSettings`] and for the MIDI values of `tutti-midi1`.
 //!
+//! The other crates whose types appear here are re-exported, such as [`tutti_units`], so your
+//! `Cargo.toml` does not have to list them.
+//!
 //! The crate is `no_std` with `alloc`.
 //!
 //! "SoundFont" is a trademark registered to E-mu Systems, Inc. This crate is not affiliated with or
@@ -221,6 +224,31 @@ pub use tutti_dsp_paging::{
 };
 pub use tutti_dsp_sample::{ReadRate, ReaderState, TouchedSpans};
 pub use voice::{Glide, Mix, Outputs, Playhead, Strike, Voice, VoiceSettings};
+
+/// The sample formats and float types this crate takes and returns, re-exported.
+pub use tutti_buffers;
+
+/// The pages and windows that playing from disk uses, re-exported.
+pub use tutti_dsp_paging;
+
+/// The sample layouts and read positions of a voice, re-exported.
+pub use tutti_dsp_sample;
+
+/// The MIDI key numbers and values this crate takes, re-exported.
+pub use tutti_midi1;
+
+/// The crate that reads a SoundFont file into the value a [`Bank`] is made from, re-exported.
+pub use tutti_soundfont_file;
+
+/// The state of a MIDI channel's controllers that a voice reads, re-exported.
+pub use tutti_ump;
+
+/// The units this crate's settings and methods take and return, re-exported.
+pub use tutti_units;
+
+/// The Vorbis decoder whose errors this crate reports, re-exported.
+#[cfg(feature = "sf3")]
+pub use tutti_vorbis;
 
 // The README's examples are compiled as tests.
 #[cfg(doctest)]

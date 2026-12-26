@@ -185,6 +185,9 @@
 //! - `sf3` (off by default): `Pcm::compress`. Reading and rewriting compressed files needs no
 //!   feature.
 //!
+//! The other crates whose types appear here are re-exported, such as [`tutti_units`], so your
+//! `Cargo.toml` does not have to list them.
+//!
 //! The crate is `no_std` with `alloc`.
 //!
 //! "SoundFont" is a trademark registered to E-mu Systems, Inc. This crate is not affiliated with or
@@ -263,6 +266,20 @@ pub use zone::{
     Instrument, InstrumentGlobal, InstrumentIndex, InstrumentZone, Preset, PresetGlobal,
     PresetZone, SampleIndex,
 };
+
+/// The 24-bit sample point this crate reads and writes, re-exported.
+pub use tutti_buffers;
+
+/// The MIDI key numbers and seven-bit values this crate takes and returns, re-exported.
+pub use tutti_midi1;
+
+/// The sample rates, cents and frame counts this crate takes and returns, re-exported.
+pub use tutti_units;
+
+/// The Vorbis encoder whose [`Quality`] compressing a bank takes,
+/// re-exported.
+#[cfg(feature = "sf3")]
+pub use tutti_vorbis;
 
 // The README's examples are compiled as tests.
 #[cfg(doctest)]
