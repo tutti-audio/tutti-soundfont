@@ -7,6 +7,7 @@ use alloc::boxed::Box;
 use alloc::vec::Vec;
 use tutti_dsp_interpolation::{Decades, Law};
 use tutti_midi1::U7;
+use tutti_midi1::control_change::ControllerNumber;
 use tutti_soundfont_file::{
     Controller, Curve, Destination, Direction, Modulator, Polarity, Source, SourceController,
     Transform, ValueGenerator,
@@ -299,28 +300,57 @@ pub(crate) fn defaults() -> Vec<Root> {
             50,
         ),
         (
-            source(cc(1), Positive, Unipolar, Linear),
+            source(
+                cc(ControllerNumber::MODULATION_WHEEL.get()),
+                Positive,
+                Unipolar,
+                Linear,
+            ),
             G::VibLfoToPitch,
             50,
         ),
         (
-            source(cc(7), Negative, Unipolar, Concave),
+            source(
+                cc(ControllerNumber::CHANNEL_VOLUME.get()),
+                Negative,
+                Unipolar,
+                Concave,
+            ),
             G::InitialAttenuation,
             960,
         ),
-        (source(cc(10), Positive, Bipolar, Linear), G::Pan, 1000),
         (
-            source(cc(11), Negative, Unipolar, Concave),
+            source(cc(ControllerNumber::PAN.get()), Positive, Bipolar, Linear),
+            G::Pan,
+            1000,
+        ),
+        (
+            source(
+                cc(ControllerNumber::EXPRESSION.get()),
+                Negative,
+                Unipolar,
+                Concave,
+            ),
             G::InitialAttenuation,
             960,
         ),
         (
-            source(cc(91), Positive, Unipolar, Linear),
+            source(
+                cc(ControllerNumber::EFFECTS_1_DEPTH.get()),
+                Positive,
+                Unipolar,
+                Linear,
+            ),
             G::ReverbEffectsSend,
             200,
         ),
         (
-            source(cc(93), Positive, Unipolar, Linear),
+            source(
+                cc(ControllerNumber::EFFECTS_3_DEPTH.get()),
+                Positive,
+                Unipolar,
+                Linear,
+            ),
             G::ChorusEffectsSend,
             200,
         ),
