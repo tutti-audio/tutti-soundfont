@@ -1,12 +1,10 @@
 //! What a modulator may read of its channel (§8.2.1, §9.6).
 
-use tutti_midi_receiver::ChannelSettings;
+use tutti_midi_receiver::{ChannelSettings, Generator};
 use tutti_midi1::control_change::ControllerNumber;
-use tutti_midi1::parameter_number::Nrpn;
 use tutti_midi1::{U7, U14};
 use tutti_soundfont_file::{SourceController, ValueGenerator};
 use tutti_ump::midi2::{BendValue, ControlValue};
-use tutti_ump::soundfont_nrpn;
 use tutti_units::RoundFrom;
 
 /// The settings of a MIDI channel that a bank's modulators read.
@@ -48,9 +46,7 @@ impl ChannelInputs for ChannelSettings {
     }
 
     fn nrpn_offset(&self, generator: ValueGenerator) -> i16 {
-        // Every operator is below 100.
-        let index = U7::masked(generator as u8);
-        self.assignable(Nrpn::new(soundfont_nrpn::BANK, index))
-            .map_or(0, soundfont_nrpn::offset)
+        // Every value generator's number is below 100.
+        Generator::new(generator as u8).map_or(0, |number| self.generator_offset(number))
     }
 }
