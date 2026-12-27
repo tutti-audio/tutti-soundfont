@@ -5,8 +5,6 @@ use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::parameter_number::{DataEntry, Rpn};
 use tutti_midi1::{U7, U14};
 use tutti_soundfont_file::{SourceController, ValueGenerator};
-use tutti_ump::midi2::{BendValue, ControlValue};
-use tutti_units::RoundFrom;
 
 /// The settings of a MIDI channel that a bank's modulators read.
 ///
@@ -34,11 +32,11 @@ impl ChannelInputs for ChannelSettings {
     }
 
     fn channel_pressure(&self) -> U7 {
-        ControlValue::round_from(self.pressure()).to_u7()
+        self.pressure_value().to_u7()
     }
 
     fn pitch_wheel(&self) -> U14 {
-        BendValue::round_from(self.pitch_bend()).to_u14()
+        self.pitch_bend_value().to_u14()
     }
 
     fn pitch_wheel_sensitivity(&self) -> U7 {
