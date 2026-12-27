@@ -996,8 +996,11 @@ impl Voice {
     ///
     /// It adds to what is there, so clear the buffers first. `bank` is the one the voice started
     /// on. `windows` are the pages of its layers' samples, one window for each layer of a pair; a
-    /// bank loaded whole reads neither. `pitch` is the channel's pitch, tuning and pitch wheel
-    /// together, which is why the pitch wheel's default modulator (§8.4.10) is not the voice's.
+    /// bank loaded whole reads neither. `pitch` is the note's pitch as `tutti-midi-receiver` gives
+    /// it, less the key struck (with no per-note messages,
+    /// [`ChannelSettings::pitch`](tutti_midi_receiver::ChannelSettings::pitch)). The pitch wheel
+    /// is in it already, which is why its default modulator (§8.4.10) is not applied. A modulator
+    /// of the bank's own whose source is the wheel still reads it, from `channel`.
     ///
     /// # Examples
     ///

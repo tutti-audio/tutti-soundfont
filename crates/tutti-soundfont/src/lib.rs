@@ -125,8 +125,11 @@
 //! played, such as velocity or a knob, move one. The voice applies both, along with the default
 //! modulators every SoundFont has (§8.4). See [`Layer::value`] for how the numbers add up.
 //!
-//! One default is left to you: the pitch wheel (§8.4.10). Pass the channel's whole pitch, tuning
-//! and wheel together, to [`Voice::render`].
+//! One default is left to you: the pitch wheel (§8.4.10). Pass [`Voice::render`] the note's pitch
+//! as `tutti-midi-receiver` gives it, less the key struck. It has the wheel in it already, at its
+//! sensitivity in cents, with the tunings and the note's own pitch, so the voice does not apply
+//! that default. A modulator of the bank's own whose source is the wheel still reads it, through
+//! [`ChannelInputs`].
 //!
 //! # Playing from disk
 //!
