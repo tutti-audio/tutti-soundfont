@@ -2,6 +2,7 @@
 
 use tutti_midi_receiver::{ChannelSettings, Generator};
 use tutti_midi1::control_change::ControllerNumber;
+use tutti_midi1::parameter_number::{DataEntry, Rpn};
 use tutti_midi1::{U7, U14};
 use tutti_soundfont_file::{SourceController, ValueGenerator};
 use tutti_ump::midi2::{BendValue, ControlValue};
@@ -41,12 +42,28 @@ impl ChannelInputs for ChannelSettings {
     }
 
     fn pitch_wheel_sensitivity(&self) -> U7 {
-        // The cast saturates, and `masked` then has nothing to take off.
-        U7::masked((self.pitch_bend_sensitivity().get() as u8).min(127))
+        // RPN 0 always has data here: the semitones are its MSB.
+        self.registered_data(Rpn::PITCH_BEND_SENSITIVITY)
+            .map_or(U7::MIN, DataEntry::msb)
     }
 
     fn nrpn_offset(&self, generator: ValueGenerator) -> i16 {
         // Every value generator's number is below 100.
         Generator::new(generator as u8).map_or(0, |number| self.generator_offset(number))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tutti_units::Semitones;
+
+    use super::*;
+
+    /// A range a modulator reads is the semitones RPN 0 would state, which is to the nearest cent:
+    /// 11.999 semitones are 12 semitones and 0 cents.
+    #[test]
+    fn a_range_just_below_a_semitone_reads_as_that_semitone() {
+        let settings = ChannelSettings::DEFAULT.with_pitch_bend_sensitivity(Semitones::new(11.999));
+        assert_eq!(ChannelInputs::pitch_wheel_sensitivity(&settings).get(), 12);
     }
 }
