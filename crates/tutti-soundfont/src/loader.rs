@@ -12,6 +12,7 @@ use {
     crate::streamed::{self, Residence, SourceError, Stream},
     std::io,
     tutti_dsp_paging::StreamSettings,
+    tutti_units::Semitones,
 };
 #[cfg(feature = "sf3")]
 use {
@@ -206,6 +207,38 @@ impl BankLoader {
             stream: Some(Stream::new(source, settings)),
             ..Self::new(Vec::new())
         }
+    }
+
+    /// Tells a loader of a bank that plays from disk how far a pitch bend can go.
+    ///
+    /// The start of each sample that stays in memory is as long as a note bent that far needs.
+    /// Without this it is the usual two semitones
+    /// ([`ChannelSettings::DEFAULT`](tutti_midi_receiver::ChannelSettings::DEFAULT)). Give the
+    /// widest range a note may have: an MPE controller bends each note by up to 48 semitones. A
+    /// wider range keeps more in memory. A range given after the first step, or to a loader of
+    /// [`new`](Self::new), changes nothing.
+    ///
+    /// # Examples
+    ///
+    /// ```no_run
+    /// use std::fs::File;
+    /// use tutti_soundfont::tutti_units::Semitones;
+    /// use tutti_soundfont::{BankLoader, StreamSettings};
+    ///
+    /// let open = || File::open("bank.sf2");
+    /// let bank = BankLoader::streamed(open, StreamSettings::default())
+    ///     .with_pitch_bend_sensitivity(Semitones::new(48.0))
+    ///     .run()?;
+    /// # Ok::<(), tutti_soundfont::LoadError>(())
+    /// ```
+    #[cfg(feature = "std")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
+    #[must_use]
+    pub fn with_pitch_bend_sensitivity(mut self, range: Semitones) -> Self {
+        if let Some(stream) = &mut self.stream {
+            stream.bend = Some(range);
+        }
+        self
     }
 
     /// Returns how many compressed samples there are to decode, or `None` before the file is read.

@@ -138,8 +138,9 @@
 //!
 //! How much of a sample stays in memory depends on the highest pitch a note can reach. The crate
 //! works that out from the bank's tuning, envelopes, LFOs (slow wobbles) and modulators, and two
-//! semitones of pitch wheel. If you bend further or tune higher, pages arrive late, and
-//! [`Voice::missing`] counts the frames.
+//! semitones of pitch wheel. If you bend further, say how far with
+//! `BankLoader::with_pitch_bend_sensitivity`. If you bend or tune higher than the bank was loaded
+//! for, pages arrive late, and [`Voice::missing`] counts the frames.
 //!
 //! # Compressed banks
 //!

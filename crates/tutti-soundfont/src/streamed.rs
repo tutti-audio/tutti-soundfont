@@ -18,6 +18,7 @@ use tutti_buffers::{ChannelCount, I24, SampleFormat};
 use tutti_dsp_paging::{AnyPage, PagedSample, SampleId, StreamSettings, WindowFilling};
 use tutti_dsp_sample::{Interpolation, SampleReader, TouchedSpans};
 use tutti_soundfont_file::{Name, ReadError, Records, SampleDataAt, SampleSource};
+use tutti_units::Semitones;
 use tutti_units::{Real, Samples};
 
 /// A reader of a bank's file that any thread may have.
@@ -32,6 +33,8 @@ type Open = Arc<dyn Fn() -> io::Result<Box<dyn ReadSeek>> + Send + Sync>;
 pub(crate) struct Stream {
     settings: StreamSettings,
     open: Open,
+    /// The pitch bend range the heads are planned for; `None` for the usual one.
+    pub(crate) bend: Option<Semitones>,
 }
 
 impl Stream {
@@ -40,7 +43,11 @@ impl Stream {
         settings: StreamSettings,
     ) -> Self {
         let open: Open = Arc::new(move || Ok(Box::new(source()?) as Box<dyn ReadSeek>));
-        Self { settings, open }
+        Self {
+            settings,
+            open,
+            bend: None,
+        }
     }
 }
 
@@ -250,7 +257,7 @@ pub(crate) fn open(stream: Stream) -> Result<Opened, LoadError> {
     } else {
         SampleFormat::I16
     };
-    let todo = resident::plan(&bank.regions, format, stream.settings.lead)
+    let todo = resident::plan(&bank.regions, format, stream.settings.lead, stream.bend)
         .into_iter()
         .rev()
         .map(|(sample, planned)| (sample, records.samples()[sample].name, planned))

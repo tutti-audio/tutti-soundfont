@@ -10,17 +10,22 @@ use core::ops::Range;
 use tutti_buffers::{ChannelCount, SampleFormat};
 use tutti_dsp_paging::{AnyPage, Lead};
 use tutti_dsp_sample::LoopMode;
+use tutti_midi_receiver::ChannelSettings;
 use tutti_soundfont_file::ValueGenerator as G;
+use tutti_units::Semitones;
 use tutti_units::{Real, Samples};
 
 /// The points a cubic interpolation reads either side of where it is.
 const REACH: usize = 2;
 
-/// The most the pitch of a note is taken to be raised: two octaves.
+/// The most the pitch of a note is taken to be raised: two octaves, and what a pitch bend range
+/// wider than the usual one adds.
 const MAX_PITCH: f64 = 4.0;
 
-/// The pitch wheel's usual reach, two semitones, in cents.
-const WHEEL: f64 = 200.0;
+/// The pitch bend range a bank is loaded for unless its loader is told another, in cents.
+fn usual_bend() -> f64 {
+    100.0 * ChannelSettings::DEFAULT.pitch_bend_sensitivity().get()
+}
 
 /// What of one sample stays in memory.
 pub(crate) struct Planned {
@@ -36,7 +41,9 @@ pub(crate) fn plan(
     regions: &[Region],
     format: SampleFormat,
     lead: Lead,
+    bend: Option<Semitones>,
 ) -> BTreeMap<usize, Planned> {
+    let bend = bend.map_or_else(usual_bend, |range| (100.0 * range.get()).max(0.0));
     let mut samples = BTreeMap::new();
     for region in regions {
         for layer in region.layers() {
@@ -51,6 +58,7 @@ pub(crate) fn plan(
                 layer,
                 page(format, layer.view.len()),
                 lead,
+                bend,
                 &mut planned.spans,
             );
         }
@@ -88,8 +96,8 @@ fn merged(mut spans: Vec<Range<usize>>) -> Vec<Range<usize>> {
 }
 
 /// The highest ratio a note of `layer` in `region` reads its sample at, against the sample's own
-/// rate, as far as the bank says.
-fn pitch_ratio(region: &Region, layer: &Layer) -> f64 {
+/// rate, as far as the bank says, with a pitch bend of up to `bend` cents.
+fn pitch_ratio(region: &Region, layer: &Layer, bend: f64) -> f64 {
     let amount = |generator: G| {
         let (low, high) = generator.range().into_inner();
         f64::from(layer.sum(generator).clamp(low.into(), high.into()))
@@ -111,8 +119,9 @@ fn pitch_ratio(region: &Region, layer: &Layer) -> f64 {
         + either(amount(G::ModLfoToPitch))
         + either(amount(G::VibLfoToPitch))
         + modulator::pitch_reach(&layer.modulators, farthest)
-        + WHEEL;
-    <f64 as Real>::exp2(cents / 1200.0).min(MAX_PITCH)
+        + bend;
+    let most = MAX_PITCH * <f64 as Real>::exp2((bend - usual_bend()).max(0.0) / 1200.0);
+    <f64 as Real>::exp2(cents / 1200.0).min(most)
 }
 
 /// The points of one layer's sample that stay in memory, onto `out`.
@@ -121,12 +130,13 @@ fn layer_spans(
     layer: &Layer,
     page: usize,
     lead: Lead,
+    bend: f64,
     out: &mut Vec<Range<usize>>,
 ) {
     let length = layer.view.len();
     let layout = layer.layout();
     let plays = layout.region();
-    let wanted = lead.get().get() * layer.sample_rate().get() * pitch_ratio(region, layer);
+    let wanted = lead.get().get() * layer.sample_rate().get() * pitch_ratio(region, layer, bend);
     // A lead too long to count in points keeps all of the sample.
     let head = <f64 as Real>::ceil(wanted) as usize;
     let around =

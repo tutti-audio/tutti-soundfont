@@ -16,7 +16,7 @@ use tutti_soundfont_file::{ParseError, parse};
 use tutti_soundfont_file_testing::{
     Bank as File, Generator, Sample, amount, instrument, keys, sample, zone,
 };
-use tutti_units::{Cents, SampleRate, Samples};
+use tutti_units::{Cents, SampleRate, Samples, Semitones};
 
 use crate::modulators::channel;
 use crate::{file, note, sounding, velocity};
@@ -436,6 +436,29 @@ fn a_head_is_at_the_start_of_every_zone() {
             "{zone_keys:?} {generators:?}"
         );
     }
+}
+
+/// A bank told of a wider bend range keeps a head as long as a note bent that far needs.
+#[test]
+fn a_wider_bend_range_lengthens_the_head() {
+    let disk = Disk::new(one(vec![keys(60, 60)], false).bytes());
+    let source = disk.clone();
+    let settings = StreamSettings {
+        lead: Lead::MIN,
+        ..StreamSettings::default()
+    };
+    let bank = BankLoader::streamed(move || source.open(), settings)
+        .with_pitch_bend_sensitivity(Semitones::new(48.0))
+        .run()
+        .expect("a bank");
+    let sample = SampleId {
+        instrument: bank.instrument(),
+        sample: 0,
+    };
+    let paged = bank.paged_sample(sample).expect("a paged sample");
+    // 10 ms of 48 kHz at four octaves of bend and the 100 cents of the two vibratos (§8.4).
+    let head = (480.0 * 16.0 * 2f64.powf(100.0 / 1200.0)).ceil() as usize;
+    assert_eq!(paged.resident[0].end.get(), head + 2);
 }
 
 /// A loop no longer than a page is in memory whole; after the end of a loop until release a head
