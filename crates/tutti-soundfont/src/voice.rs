@@ -256,7 +256,7 @@ struct Part {
 /// The values of a layer's generators, and which of its times take none.
 #[derive(Clone, Copy)]
 struct Values {
-    of: [f64; GENERATORS],
+    values: [f64; GENERATORS],
     instant: [bool; GENERATORS],
 }
 
@@ -267,13 +267,13 @@ impl Values {
             instant[generator as usize] = layer.is_instant(generator);
         }
         Self {
-            of: layer.values(note, channel),
+            values: layer.values(note, channel),
             instant,
         }
     }
 
     fn get(&self, generator: G) -> f64 {
-        self.of[generator as usize]
+        self.values[generator as usize]
     }
 
     /// `generator` with `amount`, in its units, added, within its range.

@@ -8,7 +8,7 @@ use tutti_soundfont_file_testing::{
 use super::sampled;
 
 /// Everything a bank says of itself and each sample it sounds.
-fn told(bank: &Bank) -> String {
+fn described(bank: &Bank) -> String {
     let presets: Vec<_> = bank
         .presets()
         .map(|preset| {
@@ -69,12 +69,12 @@ fn pcm() -> Vec<u8> {
 #[test]
 fn stepping_a_bank_of_points_reads_then_builds() {
     let bytes = pcm();
-    let expected = told(&at_once(&bytes));
+    let expected = described(&at_once(&bytes));
     let (progress, bank) = stepped(bytes.clone());
     assert_eq!(progress, [(Some(0), 0), (Some(0), 0)]);
-    assert_eq!(told(&bank), expected);
+    assert_eq!(described(&bank), expected);
     let run = BankLoader::new(bytes).run().expect("a bank");
-    assert_eq!(told(&run), expected);
+    assert_eq!(described(&run), expected);
 }
 
 #[test]

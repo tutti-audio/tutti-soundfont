@@ -315,7 +315,7 @@ fn sample_modes_reads_its_two_low_bits() {
 
 /// Spec: sf2/8.1.2#3, sf2/8.1.2#4
 #[test]
-fn a_stated_none_is_told_from_nothing_stated() {
+fn a_stated_none_differs_from_nothing_stated() {
     let none = [
         amount(46, -1),
         amount(47, -1),

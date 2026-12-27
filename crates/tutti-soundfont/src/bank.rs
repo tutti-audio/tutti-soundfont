@@ -297,7 +297,7 @@ impl Bank {
             samples: sf2.samples(),
         };
         let laid = Self::lay(model, sf2.presets(), &store.stored)?;
-        Ok(Self::of(
+        Ok(Self::from_laid(
             Data::Pool(store.pool),
             laid,
             #[cfg(feature = "sf3")]
@@ -331,7 +331,7 @@ impl Bank {
     }
 
     /// The bank of what was laid, over `data`.
-    pub(crate) fn of(
+    pub(crate) fn from_laid(
         data: Data,
         (presets, regions): Laid,
         #[cfg(feature = "sf3")] unusable: Vec<UnusableSample>,

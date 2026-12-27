@@ -246,7 +246,7 @@ pub(crate) fn open(stream: Stream) -> Result<Opened, LoadError> {
         at,
         samples: records.samples().iter().map(|_| None).collect(),
     };
-    let bank = Bank::of(
+    let bank = Bank::from_laid(
         Data::Streamed(Box::new(streamed)),
         laid,
         #[cfg(feature = "sf3")]
