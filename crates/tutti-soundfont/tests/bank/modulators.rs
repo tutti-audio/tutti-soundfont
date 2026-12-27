@@ -1,15 +1,15 @@
 //! A generator's value for a note: the modulators, how the levels' modulators merge, the default
 //! ones and the NRPN offsets. Each expected figure is a formula of the specification worked here.
 
+use tutti_midi_receiver::ChannelSettings;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::parameter_number::Nrpn;
 use tutti_midi1::{U7, U14};
 use tutti_soundfont::{Bank, BankError, NoteSources};
 use tutti_soundfont_file::ValueGenerator as G;
 use tutti_soundfont_file_testing::{Modulator, amount, instrument, modulator, sample, zone};
-use tutti_ump::controller_state::{ControllerState, InitialValues};
 use tutti_ump::midi2::ControlValue;
-use tutti_units::{Bipolar, Cents, Normalized, Semitones};
+use tutti_units::{Bipolar, Normalized};
 
 use crate::{file, layer, load, note};
 
@@ -34,24 +34,16 @@ pub(crate) fn u7(value: u8) -> U7 {
 }
 
 /// A channel on which no default modulator gives anything but the velocity's.
-pub(crate) fn channel() -> ControllerState {
-    let mut channel = ControllerState::new(InitialValues {
-        volume: u7(100),
-        pan: u7(64),
-        expression: u7(127),
-        reverb_send: u7(40),
-        chorus_send: u7(0),
-        bend_range: Semitones::new(2.0),
-        modulation_range: Cents::new(50.0),
-    });
+pub(crate) fn channel() -> ChannelSettings {
+    let mut channel = ChannelSettings::DEFAULT;
     for (number, value) in [(7, 127), (10, 64), (11, 127), (91, 0), (93, 0)] {
         send(&mut channel, number, value);
     }
     channel
 }
 
-pub(crate) fn send(channel: &mut ControllerState, number: u8, value: u8) {
-    channel.control_midi1(ControllerNumber::new(number).unwrap(), u7(value));
+pub(crate) fn send(channel: &mut ChannelSettings, number: u8, value: u8) {
+    channel.set_controller_midi1(ControllerNumber::new(number).unwrap(), u7(value));
 }
 
 /// Key 60 at full velocity, which the velocity's default modulators leave alone but for the
@@ -72,7 +64,7 @@ fn with(modulators: Vec<Modulator>) -> Bank {
 }
 
 /// What `bank`'s one layer gives `generator` for a full-velocity note on `channel`.
-fn value(bank: &Bank, generator: G, channel: &ControllerState) -> f64 {
+fn value(bank: &Bank, generator: G, channel: &ChannelSettings) -> f64 {
     layer(bank).value(generator, struck(127), channel)
 }
 
@@ -127,7 +119,7 @@ fn each_source_reads_the_note_or_its_channel() {
     let mut channel = channel();
     send(&mut channel, 20, 10);
     channel.set_pressure(Normalized::clamped(1.0));
-    channel.set_wheel(Bipolar::clamped(-1.0));
+    channel.set_pitch_bend(Bipolar::clamped(-1.0));
     let note = NoteSources {
         key: note(36),
         velocity: u7(72),
@@ -151,7 +143,7 @@ fn each_source_reads_the_note_or_its_channel() {
         let got = layer(&bank).value(G::ModLfoToPitch, note, &channel);
         close(got, 1280.0 * read);
     }
-    channel.set_wheel(Bipolar::clamped(1.0));
+    channel.set_pitch_bend(Bipolar::clamped(1.0));
     let bank = with(vec![modulator(14 | BIPOLAR, MOD_LFO_TO_PITCH, 8192)]);
     close(value(&bank, G::ModLfoToPitch, &channel), 8191.0);
 }

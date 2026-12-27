@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 use assert_no_alloc::assert_no_alloc;
 use tutti_buffers::Float;
 use tutti_dsp_paging::{AnyPage, WindowPlanner, WindowStep};
+use tutti_midi_receiver::ChannelSettings;
 use tutti_soundfont::{
     Bank, BankLoader, Lead, LoadError, Mix, OpenSampleError, Outputs, SampleFile, SampleId,
     StreamSettings, Strike, Voice, VoiceSettings, Window,
@@ -15,7 +16,6 @@ use tutti_soundfont_file::{ParseError, parse};
 use tutti_soundfont_file_testing::{
     Bank as File, Generator, Sample, amount, instrument, keys, sample, zone,
 };
-use tutti_ump::controller_state::ControllerState;
 use tutti_units::{Cents, SampleRate, Samples};
 
 use crate::modulators::channel;
@@ -133,7 +133,7 @@ fn pair(wide: bool) -> File {
 /// A voice over a bank, with a window and a planner for each layer.
 struct Play {
     bank: Bank,
-    channel: ControllerState,
+    channel: ChannelSettings,
     voice: Voice,
     windows: [Window; 2],
     planners: [WindowPlanner; 2],

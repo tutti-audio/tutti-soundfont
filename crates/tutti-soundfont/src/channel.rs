@@ -1,10 +1,10 @@
 //! What a modulator may read of its channel (§8.2.1, §9.6).
 
+use tutti_midi_receiver::ChannelSettings;
 use tutti_midi1::control_change::ControllerNumber;
 use tutti_midi1::parameter_number::Nrpn;
 use tutti_midi1::{U7, U14};
 use tutti_soundfont_file::{SourceController, ValueGenerator};
-use tutti_ump::controller_state::ControllerState;
 use tutti_ump::midi2::{BendValue, ControlValue};
 use tutti_ump::soundfont_nrpn;
 use tutti_units::RoundFrom;
@@ -12,7 +12,7 @@ use tutti_units::RoundFrom;
 /// The settings of a MIDI channel that a bank's modulators read.
 ///
 /// The values have MIDI 1.0's sizes, which is how §8.2 and §9.5.3 define modulators. It is
-/// implemented for [`ControllerState`], so you pass the channel state you already keep. See
+/// implemented for [`ChannelSettings`], so you pass the channel settings you already keep. See
 /// [the crate's quick start](crate#quick-start) for an example.
 pub trait ChannelInputs {
     /// Returns a Control Change, such as a knob or a pedal.
@@ -27,7 +27,7 @@ pub trait ChannelInputs {
     fn nrpn_offset(&self, generator: ValueGenerator) -> i16;
 }
 
-impl ChannelInputs for ControllerState {
+impl ChannelInputs for ChannelSettings {
     fn control(&self, controller: SourceController) -> U7 {
         // Every source controller's number is one below 128.
         ControllerNumber::new(controller.get().get())
@@ -39,12 +39,12 @@ impl ChannelInputs for ControllerState {
     }
 
     fn pitch_wheel(&self) -> U14 {
-        BendValue::round_from(self.wheel()).to_u14()
+        BendValue::round_from(self.pitch_bend()).to_u14()
     }
 
     fn pitch_wheel_sensitivity(&self) -> U7 {
         // The cast saturates, and `masked` then has nothing to take off.
-        U7::masked((self.bend_range().get() as u8).min(127))
+        U7::masked((self.pitch_bend_sensitivity().get() as u8).min(127))
     }
 
     fn nrpn_offset(&self, generator: ValueGenerator) -> i16 {

@@ -58,7 +58,8 @@
 //! let (bytes, _) = file.to_vec()?;
 //!
 //! // From here on, this is what a player does.
-//! use tutti_soundfont::tutti_ump::controller_state::{ControllerState, InitialValues};
+//! use tutti_soundfont::tutti_midi1::control_change::ControllerNumber;
+//! use tutti_soundfont::tutti_midi_receiver::ChannelSettings;
 //! use tutti_soundfont::tutti_units::{Cents, SampleRate, Semitones};
 //! use tutti_soundfont::{Bank, Mix, Outputs, PresetBank, Strike, Voice, VoiceSettings, Window};
 //!
@@ -72,15 +73,8 @@
 //! let region = bank.regions(preset, key, velocity).next().unwrap();
 //!
 //! // The knobs of the MIDI channel, at their usual starting values.
-//! let channel = ControllerState::new(InitialValues {
-//!     volume: U7::new(100).unwrap(),
-//!     pan: U7::new(64).unwrap(),
-//!     expression: U7::new(127).unwrap(),
-//!     reverb_send: U7::new(40).unwrap(),
-//!     chorus_send: U7::new(0).unwrap(),
-//!     bend_range: Semitones::new(2.0),
-//!     modulation_range: Cents::new(50.0),
-//! });
+//! let channel = ChannelSettings::DEFAULT
+//!     .with_midi1(ControllerNumber::EFFECTS_1_DEPTH, U7::new(40).unwrap());
 //!
 //! // A voice plays one region.
 //! let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
@@ -233,6 +227,10 @@ pub use tutti_dsp_paging;
 
 /// The sample layouts and read positions of a voice, re-exported.
 pub use tutti_dsp_sample;
+
+/// The crate whose [`ChannelSettings`](tutti_midi_receiver::ChannelSettings) is a
+/// [`ChannelInputs`], re-exported.
+pub use tutti_midi_receiver;
 
 /// The MIDI key numbers and values this crate takes, re-exported.
 pub use tutti_midi1;

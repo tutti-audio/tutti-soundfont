@@ -5,11 +5,11 @@
 use core::f64::consts::PI;
 
 use assert_no_alloc::assert_no_alloc;
+use tutti_midi_receiver::ChannelSettings;
 use tutti_midi1::U14;
 use tutti_midi1::parameter_number::Nrpn;
 use tutti_soundfont::{Bank, Glide, Mix, Outputs, RegionId, Strike, Voice, VoiceSettings, Window};
 use tutti_soundfont_file_testing::{Generator, Sample, amount, zone};
-use tutti_ump::controller_state::ControllerState;
 use tutti_ump::midi2::ControlValue;
 use tutti_units::{Amplitude, Bipolar, Cents, Db, Normalized, SampleRate, Samples, Seconds};
 
@@ -108,7 +108,7 @@ fn strike(bank: &Bank, key: u8) -> Strike {
     }
 }
 
-fn started(bank: &Bank, key: u8, channel: &ControllerState) -> Voice {
+fn started(bank: &Bank, key: u8, channel: &ChannelSettings) -> Voice {
     let mut voice = Voice::new(VoiceSettings {
         sample_rate: SampleRate::HZ_48000,
     });
@@ -120,7 +120,7 @@ fn started(bank: &Bank, key: u8, channel: &ControllerState) -> Voice {
 fn render_with(
     voice: &mut Voice,
     bank: &Bank,
-    channel: &ControllerState,
+    channel: &ChannelSettings,
     frames: usize,
     pitch: f64,
     mix: Mix,

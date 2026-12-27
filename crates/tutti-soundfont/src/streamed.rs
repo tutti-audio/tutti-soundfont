@@ -574,17 +574,11 @@ impl Bank {
     /// # file.smpl = Some(vec![1; (points + 46) * 2]);
     /// # file.samples[0].points = [0, points as u32, 8, 40];
     /// # let bytes = file.bytes();
-    /// # use tutti_ump::controller_state::{ControllerState, InitialValues};
+    /// # use tutti_midi1::control_change::ControllerNumber;
+    /// # use tutti_midi_receiver::ChannelSettings;
     /// # use tutti_units::{Cents, SampleRate, Semitones};
-    /// # let channel = ControllerState::new(InitialValues {
-    /// #     volume: U7::new(127).unwrap(),
-    /// #     pan: U7::new(64).unwrap(),
-    /// #     expression: U7::new(127).unwrap(),
-    /// #     reverb_send: U7::new(0).unwrap(),
-    /// #     chorus_send: U7::new(0).unwrap(),
-    /// #     bend_range: Semitones::new(2.0),
-    /// #     modulation_range: Cents::new(50.0),
-    /// # });
+    /// # let channel = ChannelSettings::DEFAULT
+    /// #     .with_midi1(ControllerNumber::CHANNEL_VOLUME, U7::new(127).unwrap());
     /// use tutti_dsp_paging::{AnyPage, WindowPlanner, WindowStep};
     /// use tutti_units::Samples;
     ///

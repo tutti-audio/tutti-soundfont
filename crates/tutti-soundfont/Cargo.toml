@@ -37,6 +37,7 @@ tutti-dsp-sample = { workspace = true }
 tutti-dsp-section = { workspace = true }
 tutti-dsp-spatial = { workspace = true }
 tutti-dsp-synthesis = { workspace = true }
+tutti-midi-receiver = { workspace = true }
 tutti-midi1 = { workspace = true }
 tutti-soundfont-file = { workspace = true }
 tutti-ump = { workspace = true }

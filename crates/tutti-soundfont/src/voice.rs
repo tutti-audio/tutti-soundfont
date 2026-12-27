@@ -394,17 +394,11 @@ fn amplitude(centibels: f64) -> f64 {
 /// # let key = NoteNumber::new(60).unwrap();
 /// # let velocity = U7::new(127).unwrap();
 /// # let region = bank.regions(preset, key, velocity).next().unwrap();
-/// # use tutti_ump::controller_state::{ControllerState, InitialValues};
+/// # use tutti_midi1::control_change::ControllerNumber;
+/// # use tutti_midi_receiver::ChannelSettings;
 /// # use tutti_units::{Cents, SampleRate, Semitones};
-/// # let channel = ControllerState::new(InitialValues {
-/// #     volume: U7::new(127).unwrap(),
-/// #     pan: U7::new(64).unwrap(),
-/// #     expression: U7::new(127).unwrap(),
-/// #     reverb_send: U7::new(0).unwrap(),
-/// #     chorus_send: U7::new(0).unwrap(),
-/// #     bend_range: Semitones::new(2.0),
-/// #     modulation_range: Cents::new(50.0),
-/// # });
+/// # let channel = ChannelSettings::DEFAULT
+/// #     .with_midi1(ControllerNumber::CHANNEL_VOLUME, U7::new(127).unwrap());
 /// # use tutti_soundfont::{Mix, Outputs, Strike, Voice, VoiceSettings, Window};
 /// let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
 /// let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
@@ -585,17 +579,11 @@ impl Voice {
     /// # let key = NoteNumber::new(60).unwrap();
     /// # let velocity = U7::new(127).unwrap();
     /// # let region = bank.regions(preset, key, velocity).next().unwrap();
-    /// # use tutti_ump::controller_state::{ControllerState, InitialValues};
+    /// # use tutti_midi1::control_change::ControllerNumber;
+    /// # use tutti_midi_receiver::ChannelSettings;
     /// # use tutti_units::{Cents, SampleRate, Semitones};
-    /// # let channel = ControllerState::new(InitialValues {
-    /// #     volume: U7::new(127).unwrap(),
-    /// #     pan: U7::new(64).unwrap(),
-    /// #     expression: U7::new(127).unwrap(),
-    /// #     reverb_send: U7::new(0).unwrap(),
-    /// #     chorus_send: U7::new(0).unwrap(),
-    /// #     bend_range: Semitones::new(2.0),
-    /// #     modulation_range: Cents::new(50.0),
-    /// # });
+    /// # let channel = ChannelSettings::DEFAULT
+    /// #     .with_midi1(ControllerNumber::CHANNEL_VOLUME, U7::new(127).unwrap());
     /// # use tutti_soundfont::{Mix, Outputs, Strike, Voice, VoiceSettings, Window};
     /// let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
     /// let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
@@ -657,17 +645,11 @@ impl Voice {
     /// # let key = NoteNumber::new(60).unwrap();
     /// # let velocity = U7::new(127).unwrap();
     /// # let region = bank.regions(preset, key, velocity).next().unwrap();
-    /// # use tutti_ump::controller_state::{ControllerState, InitialValues};
+    /// # use tutti_midi1::control_change::ControllerNumber;
+    /// # use tutti_midi_receiver::ChannelSettings;
     /// # use tutti_units::{Cents, SampleRate, Semitones};
-    /// # let channel = ControllerState::new(InitialValues {
-    /// #     volume: U7::new(127).unwrap(),
-    /// #     pan: U7::new(64).unwrap(),
-    /// #     expression: U7::new(127).unwrap(),
-    /// #     reverb_send: U7::new(0).unwrap(),
-    /// #     chorus_send: U7::new(0).unwrap(),
-    /// #     bend_range: Semitones::new(2.0),
-    /// #     modulation_range: Cents::new(50.0),
-    /// # });
+    /// # let channel = ChannelSettings::DEFAULT
+    /// #     .with_midi1(ControllerNumber::CHANNEL_VOLUME, U7::new(127).unwrap());
     /// # use tutti_soundfont::{Mix, Outputs, Strike, Voice, VoiceSettings, Window};
     /// let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
     /// let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
@@ -754,17 +736,11 @@ impl Voice {
     /// # let key = NoteNumber::new(60).unwrap();
     /// # let velocity = U7::new(127).unwrap();
     /// # let region = bank.regions(preset, key, velocity).next().unwrap();
-    /// # use tutti_ump::controller_state::{ControllerState, InitialValues};
+    /// # use tutti_midi1::control_change::ControllerNumber;
+    /// # use tutti_midi_receiver::ChannelSettings;
     /// # use tutti_units::{Cents, SampleRate, Semitones};
-    /// # let channel = ControllerState::new(InitialValues {
-    /// #     volume: U7::new(127).unwrap(),
-    /// #     pan: U7::new(64).unwrap(),
-    /// #     expression: U7::new(127).unwrap(),
-    /// #     reverb_send: U7::new(0).unwrap(),
-    /// #     chorus_send: U7::new(0).unwrap(),
-    /// #     bend_range: Semitones::new(2.0),
-    /// #     modulation_range: Cents::new(50.0),
-    /// # });
+    /// # let channel = ChannelSettings::DEFAULT
+    /// #     .with_midi1(ControllerNumber::CHANNEL_VOLUME, U7::new(127).unwrap());
     /// # use tutti_soundfont::{Mix, Outputs, Strike, Voice, VoiceSettings, Window};
     /// let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
     /// let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
@@ -823,17 +799,11 @@ impl Voice {
     /// # let key = NoteNumber::new(60).unwrap();
     /// # let velocity = U7::new(127).unwrap();
     /// # let region = bank.regions(preset, key, velocity).next().unwrap();
-    /// # use tutti_ump::controller_state::{ControllerState, InitialValues};
+    /// # use tutti_midi1::control_change::ControllerNumber;
+    /// # use tutti_midi_receiver::ChannelSettings;
     /// # use tutti_units::{Cents, SampleRate, Semitones};
-    /// # let channel = ControllerState::new(InitialValues {
-    /// #     volume: U7::new(127).unwrap(),
-    /// #     pan: U7::new(64).unwrap(),
-    /// #     expression: U7::new(127).unwrap(),
-    /// #     reverb_send: U7::new(0).unwrap(),
-    /// #     chorus_send: U7::new(0).unwrap(),
-    /// #     bend_range: Semitones::new(2.0),
-    /// #     modulation_range: Cents::new(50.0),
-    /// # });
+    /// # let channel = ChannelSettings::DEFAULT
+    /// #     .with_midi1(ControllerNumber::CHANNEL_VOLUME, U7::new(127).unwrap());
     /// # use tutti_soundfont::{Mix, Outputs, Strike, Voice, VoiceSettings, Window};
     /// let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
     /// let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
@@ -877,17 +847,11 @@ impl Voice {
     /// # let key = NoteNumber::new(60).unwrap();
     /// # let velocity = U7::new(127).unwrap();
     /// # let region = bank.regions(preset, key, velocity).next().unwrap();
-    /// # use tutti_ump::controller_state::{ControllerState, InitialValues};
+    /// # use tutti_midi1::control_change::ControllerNumber;
+    /// # use tutti_midi_receiver::ChannelSettings;
     /// # use tutti_units::{Cents, SampleRate, Semitones};
-    /// # let channel = ControllerState::new(InitialValues {
-    /// #     volume: U7::new(127).unwrap(),
-    /// #     pan: U7::new(64).unwrap(),
-    /// #     expression: U7::new(127).unwrap(),
-    /// #     reverb_send: U7::new(0).unwrap(),
-    /// #     chorus_send: U7::new(0).unwrap(),
-    /// #     bend_range: Semitones::new(2.0),
-    /// #     modulation_range: Cents::new(50.0),
-    /// # });
+    /// # let channel = ChannelSettings::DEFAULT
+    /// #     .with_midi1(ControllerNumber::CHANNEL_VOLUME, U7::new(127).unwrap());
     /// # use tutti_soundfont::{Mix, Outputs, Strike, Voice, VoiceSettings, Window};
     /// let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
     /// let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
@@ -950,17 +914,11 @@ impl Voice {
     /// # let key = NoteNumber::new(60).unwrap();
     /// # let velocity = U7::new(127).unwrap();
     /// # let region = bank.regions(preset, key, velocity).next().unwrap();
-    /// # use tutti_ump::controller_state::{ControllerState, InitialValues};
+    /// # use tutti_midi1::control_change::ControllerNumber;
+    /// # use tutti_midi_receiver::ChannelSettings;
     /// # use tutti_units::{Cents, SampleRate, Semitones};
-    /// # let channel = ControllerState::new(InitialValues {
-    /// #     volume: U7::new(127).unwrap(),
-    /// #     pan: U7::new(64).unwrap(),
-    /// #     expression: U7::new(127).unwrap(),
-    /// #     reverb_send: U7::new(0).unwrap(),
-    /// #     chorus_send: U7::new(0).unwrap(),
-    /// #     bend_range: Semitones::new(2.0),
-    /// #     modulation_range: Cents::new(50.0),
-    /// # });
+    /// # let channel = ChannelSettings::DEFAULT
+    /// #     .with_midi1(ControllerNumber::CHANNEL_VOLUME, U7::new(127).unwrap());
     /// # use tutti_soundfont::{Mix, Outputs, Strike, Voice, VoiceSettings, Window};
     /// let mut voice = Voice::new(VoiceSettings { sample_rate: SampleRate::HZ_48000 });
     /// let strike = Strike { region, key, velocity, offset: Cents::new(0.0), glide: None };
