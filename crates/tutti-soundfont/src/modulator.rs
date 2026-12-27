@@ -264,14 +264,15 @@ fn concave(p: f64) -> f64 {
 /// The default modulators of the instrument level (§8.4.1 to §8.4.9).
 pub(crate) fn defaults() -> Vec<Root> {
     use Controller::{ChannelPressure, NoteOnVelocity};
+    use ControllerNumber as Number;
     use Curve::{Concave, Linear};
     use Direction::{Negative, Positive};
     use Polarity::{Bipolar, Unipolar};
     use ValueGenerator as G;
 
     // A controller that may be a source; the table names only such.
-    let cc = |number: u8| {
-        U7::new(number)
+    let cc = |number: Number| {
+        U7::new(number.get())
             .and_then(SourceController::new)
             .map_or(Controller::None, Controller::ControlChange)
     };
@@ -300,57 +301,32 @@ pub(crate) fn defaults() -> Vec<Root> {
             50,
         ),
         (
-            source(
-                cc(ControllerNumber::MODULATION_WHEEL.get()),
-                Positive,
-                Unipolar,
-                Linear,
-            ),
+            source(cc(Number::MODULATION_WHEEL), Positive, Unipolar, Linear),
             G::VibLfoToPitch,
             50,
         ),
         (
-            source(
-                cc(ControllerNumber::CHANNEL_VOLUME.get()),
-                Negative,
-                Unipolar,
-                Concave,
-            ),
+            source(cc(Number::CHANNEL_VOLUME), Negative, Unipolar, Concave),
             G::InitialAttenuation,
             960,
         ),
         (
-            source(cc(ControllerNumber::PAN.get()), Positive, Bipolar, Linear),
+            source(cc(Number::PAN), Positive, Bipolar, Linear),
             G::Pan,
             1000,
         ),
         (
-            source(
-                cc(ControllerNumber::EXPRESSION.get()),
-                Negative,
-                Unipolar,
-                Concave,
-            ),
+            source(cc(Number::EXPRESSION), Negative, Unipolar, Concave),
             G::InitialAttenuation,
             960,
         ),
         (
-            source(
-                cc(ControllerNumber::EFFECTS_1_DEPTH.get()),
-                Positive,
-                Unipolar,
-                Linear,
-            ),
+            source(cc(Number::EFFECTS_1_DEPTH), Positive, Unipolar, Linear),
             G::ReverbEffectsSend,
             200,
         ),
         (
-            source(
-                cc(ControllerNumber::EFFECTS_3_DEPTH.get()),
-                Positive,
-                Unipolar,
-                Linear,
-            ),
+            source(cc(Number::EFFECTS_3_DEPTH), Positive, Unipolar, Linear),
             G::ChorusEffectsSend,
             200,
         ),
