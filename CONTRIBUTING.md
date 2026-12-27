@@ -75,7 +75,7 @@ it.
 ## Documentation
 
 The crates' README examples are compiled by `cargo test`. The one in the root `README.md` is the
-same code as in `crates/tutti-soundfont/README.md`: change both.
+same code as in `crates/tutti-soundfont/README.md`: change both. A test of `xtask` fails when they differ.
 
 ## Open points
 
