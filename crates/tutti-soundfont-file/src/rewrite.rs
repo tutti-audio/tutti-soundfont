@@ -5,14 +5,13 @@
 use crate::convert::Change;
 use crate::owned::Bank;
 use crate::sample::Name;
+use crate::zone::Preset;
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::vec::Vec;
 
 /// The most bytes of a rewritten name, which a zero byte then ends.
 const MOST_NAMED: usize = 19;
-/// The percussion bank, the last a MIDI message can name (§7.2).
-const PERCUSSION: u16 = 128;
 /// The last preset number a MIDI message can name.
 const LAST_PROGRAM: u16 = 127;
 
@@ -105,18 +104,20 @@ fn renumbered(presets: impl Iterator<Item = (usize, (u16, u16))>) -> BTreeMap<us
             continue;
         }
         let banks = match bank {
-            PERCUSSION => PERCUSSION..=PERCUSSION,
+            Preset::PERCUSSION_BANK => Preset::PERCUSSION_BANK..=Preset::PERCUSSION_BANK,
             _ => 0..=LAST_PROGRAM,
         };
-        let playable = bank <= PERCUSSION && number <= LAST_PROGRAM;
+        let playable = bank <= Preset::PERCUSSION_BANK && number <= LAST_PROGRAM;
         let numbers = core::iter::once(number).chain((0..=LAST_PROGRAM).rev());
         let named = playable.then(|| {
             numbers.flat_map(move |number| banks.clone().rev().map(move |bank| (bank, number)))
         });
-        let unnamed = (PERCUSSION + 1..=u16::MAX).rev().flat_map(move |bank| {
-            let numbers = core::iter::once(number).chain(0..=u16::MAX);
-            numbers.map(move |number| (bank, number))
-        });
+        let unnamed = (Preset::PERCUSSION_BANK + 1..=u16::MAX)
+            .rev()
+            .flat_map(move |bank| {
+                let numbers = core::iter::once(number).chain(0..=u16::MAX);
+                numbers.map(move |number| (bank, number))
+            });
         let mut places = named.into_iter().flatten().chain(unnamed);
         if let Some(free) = places.find(|free| !taken.contains(free)) {
             taken.insert(free);

@@ -121,6 +121,9 @@ pub struct Preset {
 }
 
 impl Preset {
+    /// The bank number of percussion presets, the highest a MIDI message can name (§7.2).
+    pub const PERCUSSION_BANK: u16 = 128;
+
     /// Creates a preset with no zone yet, its three reserved words zero (§7.2).
     ///
     /// # Examples

@@ -39,7 +39,9 @@ pub struct PresetBank(u8);
 
 impl PresetBank {
     /// The bank percussion presets are in.
-    pub const PERCUSSION: Self = Self::new(128).unwrap();
+    // The number is 128, which the range holds.
+    pub const PERCUSSION: Self =
+        Self::new(tutti_soundfont_file::Preset::PERCUSSION_BANK as u8).unwrap();
 }
 
 /// A preset of one [`Bank`].
