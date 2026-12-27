@@ -23,7 +23,8 @@ Play one note of a file:
 ```rust
 use tutti_soundfont::tutti_midi1::U7;
 use tutti_soundfont::tutti_midi1::channel_voice::NoteNumber;
-use tutti_soundfont::tutti_ump::controller_state::{ChannelSettings, InitialValues};
+use tutti_soundfont::tutti_midi1::control_change::ControllerNumber;
+use tutti_soundfont::tutti_midi_receiver::ChannelSettings;
 use tutti_soundfont::tutti_units::{Cents, SampleRate, Semitones};
 use tutti_soundfont::{Bank, Mix, Outputs, PresetBank, Strike, Voice, VoiceSettings, Window};
 
@@ -36,15 +37,8 @@ fn play(path: &str) -> Result<[Vec<f32>; 2], Box<dyn std::error::Error>> {
         .ok_or("no preset 0")?;
 
     // The knobs of the MIDI channel, at their usual starting values.
-    let channel = ChannelSettings::new(InitialValues {
-        volume: U7::new(100).unwrap(),
-        pan: U7::new(64).unwrap(),
-        expression: U7::new(127).unwrap(),
-        reverb_send: U7::new(40).unwrap(),
-        chorus_send: U7::new(0).unwrap(),
-        bend_range: Semitones::new(2.0),
-        modulation_range: Cents::new(50.0),
-    });
+    let channel = ChannelSettings::DEFAULT
+        .with_midi1(ControllerNumber::EFFECTS_1_DEPTH, U7::new(40).unwrap());
 
     // A note can start several sounds, one voice each. This plays the first.
     let key = NoteNumber::new(69).unwrap();

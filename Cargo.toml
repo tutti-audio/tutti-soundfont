@@ -47,7 +47,7 @@ tutti-midi-receiver = { git = "https://github.com/tutti-audio/tutti-midi-spec", 
 tutti-midi1 = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6fd166b818c929f5840fb7d1404329d1b4075a0b", version = "0.1.0", default-features = false }
 # `no_std`: the `Error` derive of the error types, with core's `Error`.
 thiserror = { version = "2", default-features = false }
-# `ControllerState`, a channel's controllers, and SoundFont's NRPN values.
+# SoundFont's NRPN values, and MIDI 2.0's controller and Pitch Bend values.
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "6fd166b818c929f5840fb7d1404329d1b4075a0b", version = "0.1.0", default-features = false }
 # The concave and convex curves.
 tutti-dsp-paging = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "124aba34f31a8a03c41537522b5bea5235d63a11", version = "0.1.0" }
