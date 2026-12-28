@@ -22,7 +22,18 @@ std = ["tutti-soundfont-file/std"]
 sf3 = ["dep:tutti-vorbis"]
 # `Serialize` and `Deserialize` of `PresetBank`, with `tutti-midi1`'s for the program number saved
 # beside it. Off by default, and it enables no `std`.
-serde = ["dep:serde", "tutti-midi1/serde", "tutti-dsp-paging/serde"]
+# It turns on that of each crate re-exported here.
+serde = [
+    "dep:serde",
+    "tutti-midi1/serde",
+    "tutti-dsp-paging/serde",
+    "tutti-buffers/serde",
+    "tutti-dsp-sample/serde",
+    "tutti-midi-receiver/serde",
+    "tutti-ump/serde",
+    "tutti-units/serde",
+    "tutti-vorbis?/serde",
+]
 
 [dependencies]
 # `Serialize` and `Deserialize`, behind the `serde` feature.

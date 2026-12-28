@@ -210,6 +210,7 @@ source = "git+https://github.com/tutti-audio/tutti-buffers?rev=e9aa52f9bdbfaab3c
 dependencies = [
  "bytemuck",
  "libm",
+ "serde",
  "thiserror",
  "tutti-units",
 ]
@@ -245,6 +246,7 @@ name = "tutti-dsp-interpolation"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=252d688411a5de76ee0277728d3f74afd301e9fe#252d688411a5de76ee0277728d3f74afd301e9fe"
 dependencies = [
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-window",
@@ -313,6 +315,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=252d688411a5de76ee0277728d3f74afd301e9fe#252d688411a5de76ee0277728d3f74afd301e9fe"
 dependencies = [
  "bytemuck",
+ "serde",
  "thiserror",
  "tutti-buffers",
  "tutti-dsp-interpolation",
@@ -370,6 +373,7 @@ name = "tutti-dsp-window"
 version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-dsp?rev=252d688411a5de76ee0277728d3f74afd301e9fe#252d688411a5de76ee0277728d3f74afd301e9fe"
 dependencies = [
+ "serde",
  "tutti-units",
 ]
 
@@ -379,6 +383,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=50bb76e036cddb0a5a3313abb1f791898d92f24d#50bb76e036cddb0a5a3313abb1f791898d92f24d"
 dependencies = [
  "libm",
+ "serde",
  "thiserror",
  "tutti-midi-set",
  "tutti-midi1",
@@ -464,6 +469,7 @@ source = "git+https://github.com/tutti-audio/tutti-midi-spec?rev=50bb76e036cddb0
 dependencies = [
  "bytemuck",
  "libm",
+ "serde",
  "thiserror",
  "tutti-midi-set",
  "tutti-midi1",
@@ -500,6 +506,7 @@ version = "0.1.0"
 source = "git+https://github.com/tutti-audio/tutti-audio-formats?rev=8a96ac3495b0b9d70c04cc912e0e1df4fabeeb5d#8a96ac3495b0b9d70c04cc912e0e1df4fabeeb5d"
 dependencies = [
  "libm",
+ "serde",
  "thiserror",
  "tutti-audio-file",
  "tutti-buffers",
