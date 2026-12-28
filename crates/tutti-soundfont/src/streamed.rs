@@ -204,6 +204,9 @@ pub(crate) struct Residence {
     reader: Box<dyn ReadSeek>,
     /// What is still to be read, the last first.
     todo: Vec<(usize, Name, Planned)>,
+    /// The bytes read, those of the records among them, and the bytes there are to read.
+    done: u64,
+    work: u64,
 }
 
 /// Reads the records of `stream`'s file and lays its presets.
@@ -257,19 +260,31 @@ pub(crate) fn open(stream: Stream) -> Result<Opened, LoadError> {
     } else {
         SampleFormat::I16
     };
-    let todo = resident::plan(&bank.regions, format, stream.settings.lead, stream.bend)
+    let todo: Vec<_> = resident::plan(&bank.regions, format, stream.settings.lead, stream.bend)
         .into_iter()
         .rev()
         .map(|(sample, planned)| (sample, records.samples()[sample].name, planned))
         .collect();
+    let records_len = file_len.saturating_sub(at.points.get() as u64 * point_len(at));
+    let starts: u64 = todo
+        .iter()
+        .map(|(_, _, planned)| stays(planned) * point_len(at))
+        .sum();
     Ok(Opened::Paged(Box::new(Residence {
         bank: Some(bank),
         reader,
         todo,
+        done: records_len,
+        work: records_len + starts,
     })))
 }
 
 impl Residence {
+    /// How much of the load is done, and the whole of it, in bytes.
+    pub(crate) fn work(&self) -> (u64, u64) {
+        (self.done, self.work)
+    }
+
     /// Reads the start of one sample, and gives the bank once there is none left to read.
     pub(crate) fn step(&mut self) -> io::Result<Option<Bank>> {
         let Some(Bank {
@@ -321,6 +336,7 @@ impl Residence {
                     resident,
                 });
             }
+            self.done += stays(planned) * point_len(at);
             self.todo.pop();
         }
         Ok(if self.todo.is_empty() {
@@ -329,6 +345,16 @@ impl Residence {
             None
         })
     }
+}
+
+/// The bytes a point takes in the file.
+fn point_len(at: SampleDataAt) -> u64 {
+    if at.sm24.is_some() { 3 } else { 2 }
+}
+
+/// The points of a sample that stay in memory.
+fn stays(planned: &Planned) -> u64 {
+    planned.spans.iter().map(|span| span.len() as u64).sum()
 }
 
 /// An error unless `read` points are the `wanted` ones.

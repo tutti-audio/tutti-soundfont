@@ -444,3 +444,43 @@ fn a_loader_goes_on_past_a_stream_that_cannot_be_decoded() {
     let (bank, _) = loader.into_parts();
     assert!(bank.is_none());
 }
+
+/// Progress before the first step of a load of `file`, and after each one.
+fn progress(file: &File) -> Vec<f32> {
+    let mut loader = BankLoader::new(file.bytes());
+    let mut seen = vec![loader.progress()];
+    while loader.step().expect("a step").is_continue() {
+        seen.push(loader.progress());
+    }
+    seen.push(loader.progress());
+    seen
+}
+
+#[test]
+fn a_step_adds_progress_in_proportion_to_the_stream_it_decodes() {
+    let seen = progress(&bank_of(&[MONO, MONO2]));
+    // Before the read, after it, after each stream, and made.
+    assert_eq!(seen.len(), 5);
+    assert_eq!(seen[0], 0.0);
+    assert!(seen.windows(2).all(|pair| pair[0] < pair[1]), "{seen:?}");
+    assert_eq!(seen[4], 1.0);
+    let added = (seen[3] - seen[2]) / (seen[2] - seen[1]);
+    let longer = MONO2.len() as f32 / MONO.len() as f32;
+    assert!((added - longer).abs() < 1e-4, "{added} {longer}");
+    // Decoding is most of the work.
+    assert!(seen[1] < 0.1 && seen[3] > 0.9, "{seen:?}");
+}
+
+/// A stream that cannot be decoded takes a step for each sample on it, and its work counts once.
+#[test]
+fn a_stream_tried_twice_is_not_counted_twice() {
+    let garbage = [0x5a; 500];
+    let samples = vec![
+        Sample::compressed(0, garbage.len()),
+        Sample::compressed(0, garbage.len()),
+    ];
+    let seen = progress(&compressed(garbage.to_vec(), samples));
+    assert_eq!(seen.len(), 5);
+    assert_eq!(seen[2], seen[3]);
+    assert!(seen[3] < 1.0, "{seen:?}");
+}

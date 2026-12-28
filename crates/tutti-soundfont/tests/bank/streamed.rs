@@ -603,3 +603,47 @@ fn a_slide_outlasts_the_end_of_its_sample() {
     }
     assert!(play.voice.is_ended());
 }
+
+/// A sample too short for paging to save anything of stays whole, so a step reads all its
+/// points, and adds to the progress in proportion to them.
+#[test]
+fn a_step_of_a_streamed_load_adds_progress_in_proportion_to_what_it_reads() {
+    let sample_at = |start, end| Sample {
+        points: [start, end, start + 1, end - 1],
+        ..Sample::default()
+    };
+    let file = File {
+        presets: vec![tutti_soundfont_file_testing::Preset {
+            name: "preset",
+            zones: vec![zone([instrument(0)])],
+            ..Default::default()
+        }],
+        instruments: vec![tutti_soundfont_file_testing::Instrument {
+            name: "instrument",
+            zones: vec![zone([sample(0)]), zone([sample(1)])],
+        }],
+        samples: vec![sample_at(0, 100), sample_at(146, 446)],
+        smpl: Some(vec![0; 2 * 492]),
+        ..File::default()
+    };
+    let disk = Disk::new(file.bytes());
+    let mut loader = BankLoader::streamed(move || disk.open(), StreamSettings::default());
+    assert_eq!(loader.progress(), 0.0);
+    let mut seen = Vec::new();
+    while loader.step().expect("a step").is_continue() {
+        seen.push(loader.progress());
+    }
+    seen.push(loader.progress());
+    // The records, the first sample, then the other, which makes the bank.
+    assert_eq!(seen.len(), 3);
+    assert!(seen.windows(2).all(|pair| pair[0] < pair[1]), "{seen:?}");
+    assert_eq!(seen[2], 1.0);
+    // The samples are read in the file's order: 100 points and the 46 zeros after them (§6.1),
+    // then 300 and theirs.
+    let first = seen[1] - seen[0];
+    let last = seen[2] - seen[1];
+    assert!(
+        (last / first - 346.0 / 146.0).abs() < 1e-4,
+        "{first} {last} {seen:?}"
+    );
+}

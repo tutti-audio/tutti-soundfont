@@ -1,5 +1,8 @@
 //! A bank loaded from bytes a step at a time is the bank that parsing and `Bank::new` give.
 
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+use std::sync::Arc;
+
 use tutti_soundfont::{Bank, BankError, BankLoader, LoadError};
 use tutti_soundfont_file_testing::{
     Bank as File, Instrument, Modulator, Preset, instrument, modulator, sample, zone,
@@ -121,9 +124,12 @@ fn long_chain() -> Vec<u8> {
 fn a_bank_that_cannot_be_built_fails_the_step_that_builds_it() {
     let mut loader = BankLoader::new(long_chain());
     assert!(loader.step().expect("the file is read").is_continue());
+    let read = loader.progress();
     let failed = LoadError::Bank(BankError::LinkChain);
     assert_eq!(loader.step(), Err(failed.clone()));
     assert_eq!(loader.step(), Err(failed));
+    // Progress never goes back.
+    assert_eq!(loader.progress(), read);
 }
 
 #[test]
@@ -147,4 +153,45 @@ fn a_compressed_bank_fails_the_first_step_without_sf3() {
     let mut loader = BankLoader::new(file.bytes());
     let refused = BankError::CompressedSample { sample: 0 };
     assert_eq!(loader.step(), Err(LoadError::Bank(refused)));
+}
+
+#[test]
+fn a_bank_equals_itself_and_no_other_of_the_same_file() {
+    let bytes = pcm();
+    let (one, other) = (at_once(&bytes), at_once(&bytes));
+    assert!(one == one);
+    assert!(one != other);
+    let hashed = |bank: &Bank| BuildHasherDefault::<DefaultHasher>::default().hash_one(bank);
+    let before = hashed(&one);
+    assert_ne!(before, hashed(&other));
+    // The same bank wherever it is moved.
+    let moved = Arc::new(one);
+    assert_eq!(hashed(&moved), before);
+}
+
+/// Progress before the first step and after each one, to the end.
+fn progress(mut loader: BankLoader) -> Vec<f32> {
+    let mut seen = vec![loader.progress()];
+    while loader.step().expect("a step").is_continue() {
+        seen.push(loader.progress());
+    }
+    seen.push(loader.progress());
+    seen
+}
+
+/// Reading copies the points, and building goes through the records alone: with 200 000 bytes of
+/// points and a few hundred of records, the read is nearly all.
+#[test]
+fn the_progress_of_a_bank_of_points_is_nearly_all_the_read() {
+    let header = tutti_soundfont_file_testing::Sample {
+        points: [0, 100_000, 10, 90],
+        ..Default::default()
+    };
+    let mut file = sampled(header, 100_046, vec![]);
+    file.smpl = Some(vec![0; 200_092]);
+    let seen = progress(BankLoader::new(file.bytes()));
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen[0], 0.0);
+    assert!(seen[1] > 0.99 && seen[1] < 1.0, "{seen:?}");
+    assert_eq!(seen[2], 1.0);
 }

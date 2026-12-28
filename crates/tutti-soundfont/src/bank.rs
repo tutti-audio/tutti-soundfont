@@ -11,6 +11,7 @@ use crate::store::Store;
 use crate::streamed::{Frames, Streamed};
 use alloc::boxed::Box;
 use alloc::vec::Vec;
+use core::hash::{Hash, Hasher};
 use core::ops::Range;
 use core::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(feature = "std")]
@@ -152,6 +153,9 @@ impl Region {
 /// Loading does all the work that depends only on the file. A bank owns its data, so you can drop
 /// the file's bytes, and it can be shared between threads as it is.
 ///
+/// Two banks are equal, and hash the same, by identity: a bank equals only itself, not another
+/// bank made of the same file.
+///
 /// # Examples
 ///
 /// Find a preset and the regions a key starts:
@@ -190,6 +194,20 @@ pub struct Bank {
     pub(crate) regions: Vec<Region>,
     #[cfg(feature = "sf3")]
     unusable: Vec<UnusableSample>,
+}
+
+impl PartialEq for Bank {
+    fn eq(&self, other: &Self) -> bool {
+        self.instrument == other.instrument
+    }
+}
+
+impl Eq for Bank {}
+
+impl Hash for Bank {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.instrument.hash(state);
+    }
 }
 
 /// Where a bank's points are.

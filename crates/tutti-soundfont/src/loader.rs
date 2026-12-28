@@ -17,6 +17,7 @@ use {
 #[cfg(feature = "sf3")]
 use {
     crate::{sf3, store},
+    alloc::collections::BTreeSet,
     core::ops::Range,
     tutti_soundfont_file::{SampleHeader, SampleSource, Sf2},
 };
@@ -73,10 +74,20 @@ pub struct BankLoader {
     state: State,
     samples: Option<usize>,
     samples_decoded: usize,
+    /// How much of `work` is done.
+    done: u64,
+    /// The work of the whole load, about one unit for each byte read or gone through, and
+    /// `DECODE_WORK` for each byte decoded. 0 while it is not known.
+    work: u64,
     /// The source of a load that leaves the samples in it.
     #[cfg(feature = "std")]
     stream: Option<Stream>,
 }
+
+/// The work of decoding a byte of a compressed stream, where reading a byte is 1: decoding costs
+/// far more than copying.
+#[cfg(feature = "sf3")]
+const DECODE_WORK: u64 = 64;
 
 /// Where a load is.
 enum State {
@@ -98,6 +109,9 @@ struct Reading {
     /// Where the stream of each compressed sample is in the file's bytes, by sample index.
     #[cfg(feature = "sf3")]
     streams: Vec<Option<Range<usize>>>,
+    /// The streams whose work is counted as done, by first byte and one past the last.
+    #[cfg(feature = "sf3")]
+    counted: BTreeSet<(usize, usize)>,
 }
 
 #[cfg(feature = "sf3")]
@@ -116,6 +130,17 @@ impl Reading {
             .and_then(|range| bytes.get(range));
         self.store.add(sample, header, stream);
         matches!(header.source, SampleSource::Compressed(_)) && store::plays(header)
+    }
+
+    /// The work of decoding the stream of sample `sample`, or 0 where it has none or its work
+    /// has been taken.
+    fn take_work(&mut self, sample: usize) -> u64 {
+        match &self.streams[sample] {
+            Some(range) if self.counted.insert((range.start, range.end)) => {
+                DECODE_WORK * range.len() as u64
+            }
+            _ => 0,
+        }
     }
 
     /// Adds the samples that need no decoding, up to the next that does, and answers how many
@@ -160,6 +185,8 @@ impl BankLoader {
             state: State::Unread,
             samples: None,
             samples_decoded: 0,
+            done: 0,
+            work: 0,
             #[cfg(feature = "std")]
             stream: None,
         }
@@ -258,6 +285,38 @@ impl BankLoader {
         self.samples_decoded
     }
 
+    /// Returns how much of the load is done, from 0 to 1, for a progress bar.
+    ///
+    /// It is roughly in proportion to the work: a step that decodes a longer stream, or reads
+    /// more of a sample, adds more. It never goes back, not even at an error, and is 1 once the
+    /// bank is made. A loader of a bank that plays from disk stays at 0 until it has read the
+    /// records.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use tutti_soundfont::BankLoader;
+    /// # let bytes = tutti_soundfont_file_testing::Bank::default().bytes();
+    ///
+    /// let mut loader = BankLoader::new(bytes);
+    /// assert_eq!(loader.progress(), 0.0);
+    /// while loader.step()?.is_continue() {
+    ///     assert!(loader.progress() < 1.0);
+    /// }
+    /// assert_eq!(loader.progress(), 1.0);
+    /// # Ok::<(), tutti_soundfont::LoadError>(())
+    /// ```
+    #[must_use]
+    pub fn progress(&self) -> f32 {
+        if matches!(self.state, State::Loaded(_)) {
+            1.0
+        } else if self.work == 0 {
+            0.0
+        } else {
+            (self.done as f64 / self.work as f64) as f32
+        }
+    }
+
     /// Does one part of the load: reads the file, decodes one compressed stream, or builds the
     /// presets.
     ///
@@ -287,11 +346,15 @@ impl BankLoader {
                     self.state = State::Loaded(Box::new(bank));
                     Ok(())
                 }
-                Ok(None) => Ok(()),
+                Ok(None) => {
+                    (self.done, self.work) = residence.work();
+                    Ok(())
+                }
                 Err(error) => Err(LoadError::Source(SourceError::new(error))),
             },
             #[cfg(feature = "sf3")]
             State::Reading(reading) if reading.next() < reading.headers.len() => {
+                self.done += reading.take_work(reading.next());
                 self.samples_decoded += usize::from(reading.add(&self.bytes));
                 self.samples_decoded += reading.add_free(&self.bytes);
                 Ok(())
@@ -364,6 +427,7 @@ impl BankLoader {
         match streamed::open(stream)? {
             streamed::Opened::Paged(residence) => {
                 self.samples = Some(0);
+                (self.done, self.work) = residence.work();
                 self.state = State::Residing(residence);
             }
             streamed::Opened::Whole(bytes) => self.bytes = bytes,
@@ -376,6 +440,11 @@ impl BankLoader {
         let sf2 = tutti_soundfont_file::parse(&self.bytes)?;
         #[cfg_attr(feature = "sf3", allow(unused_mut))]
         let mut store = Store::new(&sf2)?;
+        // Reading goes through the whole file, and building through all of it but the points.
+        let read = self.bytes.len() as u64;
+        let points = 2 * sf2.sample_data().frames().get() as u64;
+        self.done = read;
+        self.work = read + read.saturating_sub(points);
         #[cfg(not(feature = "sf3"))]
         {
             // `Store::new` refused a compressed sample, so none takes a step of its own.
@@ -391,11 +460,24 @@ impl BankLoader {
                 store,
                 headers: sf2.samples().to_vec(),
                 streams: streams(&self.bytes, &sf2),
+                counted: BTreeSet::new(),
             };
             let compressed = reading.headers.iter().filter(|header| {
                 matches!(header.source, SampleSource::Compressed(_)) && store::plays(header)
             });
             self.samples = Some(compressed.count());
+            let decoded: BTreeSet<_> = reading
+                .headers
+                .iter()
+                .zip(&reading.streams)
+                .filter(|(header, _)| store::plays(header))
+                .filter_map(|(_, stream)| stream.as_ref())
+                .map(|range| (range.start, range.end))
+                .collect();
+            self.work += decoded
+                .iter()
+                .map(|(start, end)| DECODE_WORK * (end - start) as u64)
+                .sum::<u64>();
             self.samples_decoded = reading.add_free(&self.bytes);
             self.state = State::Reading(Box::new(reading));
         }
