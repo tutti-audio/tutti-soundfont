@@ -15,7 +15,7 @@ use core::hash::{Hash, Hasher};
 use core::ops::Range;
 use core::sync::atomic::{AtomicUsize, Ordering};
 #[cfg(feature = "std")]
-use tutti_dsp_paging::SampleId;
+use tutti_audio_paging::SampleId;
 use tutti_midi1::U7;
 use tutti_midi1::channel_voice::NoteNumber;
 use tutti_soundfont_file::{ExclusiveClass, KeyRange, Name, Sf2, VelocityRange};

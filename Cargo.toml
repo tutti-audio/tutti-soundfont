@@ -35,6 +35,7 @@ debug_assert_with_mut_call = "warn"
 
 [workspace.dependencies]
 # The units, and `#[derive(Unit)]`.
+tutti-audio-paging = { git = "https://github.com/tutti-audio/tutti-stream", rev = "b80caa0700b3b7e8d0f438b76d36df704e079871", version = "0.1.0" }
 tutti-units = { git = "https://github.com/tutti-audio/tutti-units", rev = "f0a7c0fdd3444e0ad59b3afc95d71bbbfd9cc3ce", version = "0.1.0", default-features = false }
 # The `sf3` features: the encoding and the decoding of SF3 samples. It pins the `tutti-units` and `tutti-buffers`
 # revisions pinned here, so its buffers are the ones of this workspace.
@@ -50,7 +51,6 @@ thiserror = { version = "2", default-features = false }
 # SoundFont's NRPN values, and MIDI 2.0's controller and Pitch Bend values.
 tutti-ump = { git = "https://github.com/tutti-audio/tutti-midi-spec", rev = "c6425e6bbc525d5c8528a6f0a3ff0339cd94ae9d", version = "0.1.0", default-features = false }
 # The concave and convex curves.
-tutti-dsp-paging = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fab542eff742985a8953c2ebc37490fa46b9a261", version = "0.1.0" }
 tutti-dsp-interpolation = { git = "https://github.com/tutti-audio/tutti-dsp", rev = "fab542eff742985a8953c2ebc37490fa46b9a261", version = "0.1.0" }
 # `Serialize` and `Deserialize` behind the opt-in `serde` feature; `alloc` keeps the crate `no_std`.
 serde = { version = "1.0.230", default-features = false, features = ["derive", "alloc"] }
