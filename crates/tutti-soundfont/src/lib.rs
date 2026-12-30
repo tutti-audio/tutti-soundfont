@@ -217,7 +217,7 @@ pub use sf3::{SampleFault, UnusableSample};
 #[cfg(feature = "std")]
 #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
 pub use streamed::{OpenSampleError, ReadSeek, SampleFile, SourceError};
-pub use tutti_dsp_paging::{
+pub use tutti_audio_paging::{
     Lead, LeadError, PagedSample, SampleId, StreamSettings, Window, WindowFilling,
 };
 pub use tutti_dsp_sample::{ReadRate, ReaderState, TouchedSpans};
@@ -227,7 +227,7 @@ pub use voice::{Glide, Mix, Outputs, Playhead, Strike, Voice, VoiceSettings};
 pub use tutti_buffers;
 
 /// The pages and windows that playing from disk uses, re-exported.
-pub use tutti_dsp_paging;
+pub use tutti_audio_paging;
 
 /// The sample layouts and read positions of a voice, re-exported.
 pub use tutti_dsp_sample;

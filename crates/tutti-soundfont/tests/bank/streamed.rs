@@ -5,8 +5,8 @@ use std::io::{self, Cursor};
 use std::sync::{Arc, Mutex};
 
 use assert_no_alloc::assert_no_alloc;
+use tutti_audio_paging::{AnyPage, WindowPlanner, WindowStep};
 use tutti_buffers::Float;
-use tutti_dsp_paging::{AnyPage, WindowPlanner, WindowStep};
 use tutti_midi_receiver::ChannelSettings;
 use tutti_soundfont::{
     Bank, BankLoader, Lead, LoadError, Mix, OpenSampleError, Outputs, SampleFile, SampleId,

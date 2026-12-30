@@ -26,7 +26,7 @@ sf3 = ["dep:tutti-vorbis"]
 serde = [
     "dep:serde",
     "tutti-midi1/serde",
-    "tutti-dsp-paging/serde",
+    "tutti-audio-paging/serde",
     "tutti-buffers/serde",
     "tutti-dsp-sample/serde",
     "tutti-midi-receiver/serde",
@@ -43,7 +43,7 @@ tutti-buffers = { workspace = true }
 tutti-dsp-interpolation = { workspace = true }
 tutti-dsp-oscillator = { workspace = true }
 # The pages of a sample that is not all in memory, and the settings of such an instrument.
-tutti-dsp-paging = { workspace = true }
+tutti-audio-paging = { workspace = true }
 tutti-dsp-sample = { workspace = true }
 tutti-dsp-section = { workspace = true }
 tutti-dsp-spatial = { workspace = true }

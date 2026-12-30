@@ -11,7 +11,7 @@ use tutti_soundfont_file::ParseError;
 use {
     crate::streamed::{self, Residence, SourceError, Stream},
     std::io,
-    tutti_dsp_paging::StreamSettings,
+    tutti_audio_paging::StreamSettings,
     tutti_units::Semitones,
 };
 #[cfg(feature = "sf3")]

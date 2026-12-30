@@ -14,8 +14,8 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::ops::Range;
 use std::io::{self, Read, Seek, SeekFrom};
+use tutti_audio_paging::{AnyPage, PagedSample, SampleId, StreamSettings, WindowFilling};
 use tutti_buffers::{ChannelCount, I24, SampleFormat};
-use tutti_dsp_paging::{AnyPage, PagedSample, SampleId, StreamSettings, WindowFilling};
 use tutti_dsp_sample::{Interpolation, SampleReader, TouchedSpans};
 use tutti_soundfont_file::{Name, ReadError, Records, SampleDataAt, SampleSource};
 use tutti_units::Semitones;
@@ -612,7 +612,7 @@ impl Bank {
     /// # use tutti_units::{Cents, SampleRate, Semitones};
     /// # let channel = ChannelSettings::DEFAULT
     /// #     .with_midi1(ControllerNumber::CHANNEL_VOLUME, U7::new(127).unwrap());
-    /// use tutti_dsp_paging::{AnyPage, WindowPlanner, WindowStep};
+    /// use tutti_audio_paging::{AnyPage, WindowPlanner, WindowStep};
     /// use tutti_units::Samples;
     ///
     /// let settings = StreamSettings { lead: Lead::MIN, ..Default::default() };
