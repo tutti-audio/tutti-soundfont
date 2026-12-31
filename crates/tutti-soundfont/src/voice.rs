@@ -969,7 +969,12 @@ impl Voice {
         Amplitude::clamped(level)
     }
 
-    /// Returns how many output frames, over all its notes, had a late sample frame replaced.
+    /// Returns how many output frames, over all its notes, can differ from the sample's because
+    /// a sample frame was late: those of the slide to silence, of the silence, and of the fade
+    /// back but for its last, which is at full level. Past a sample's end only those of a slide
+    /// still under way count. A layer's filter goes on
+    /// from what it was given, so what comes after these frames can differ for as long as it
+    /// rings, and is not counted.
     #[must_use]
     pub fn missing(&self) -> Samples {
         Samples::new(self.missing)
@@ -1268,7 +1273,8 @@ impl Part {
         let mut missing = [false; PERIOD];
         let missing = &mut missing[..out.len()];
         let view = window.view(sample, kept);
-        self.reader
+        let read = self
+            .reader
             .read_from(
                 &view,
                 Interpolation::CubicHermite,
@@ -1278,7 +1284,7 @@ impl Part {
                 missing,
             )
             .ok()?;
-        Some(self.late.apply([out], missing))
+        Some(self.late.apply([out], missing, read.frames))
     }
 }
 
