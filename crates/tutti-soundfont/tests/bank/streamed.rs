@@ -333,8 +333,8 @@ fn a_streamed_pair_equals_a_whole_one() {
     }
 }
 
-/// A voice whose first page is not there slides to silence over 64 frames, counts what it gives
-/// in the sample's place, fades back in over 64 once the page comes, and has kept its time.
+/// A voice whose first page is not there slides to silence over 64 frames, counts what differs
+/// from the sample's, fades back in over 64 once the page comes, and has kept its time.
 #[test]
 fn a_late_page_slides_to_silence_and_fades_back() {
     let disk = Disk::new(one(vec![keys(60, 60)], false).bytes());
@@ -363,7 +363,8 @@ fn a_late_page_slides_to_silence_and_fades_back() {
         let expected = want[1_024 + k] * gain;
         assert!((got - expected).abs() < 1e-12, "{k}: {got} {expected}");
     }
-    assert_eq!(play.voice.missing(), Samples::new(1_024 - from));
+    // The fade back counts too, but for its last frame, which is at full level.
+    assert_eq!(play.voice.missing(), Samples::new(1_024 - from + 63));
 }
 
 /// What stays in memory of one zone's sample, as the points of its pages' resident spans.
@@ -646,4 +647,42 @@ fn a_step_of_a_streamed_load_adds_progress_in_proportion_to_what_it_reads() {
         (last / first - 346.0 / 146.0).abs() < 1e-4,
         "{first} {last} {seen:?}"
     );
+}
+
+/// A page that comes shortly before a sample ends, or never: past the end the sample is silence,
+/// so no frame there is counted, and the count does not turn on the blocks.
+#[test]
+fn a_late_page_counts_no_frame_past_the_end_of_the_sample() {
+    const END: usize = 100_000;
+    let from = HEAD + 2;
+    let mut file = one(vec![keys(60, 60)], false);
+    file.samples[0].points = [0, END as u32, 0, 0];
+    let disk = Disk::new(file.bytes());
+    // How many frames before the end the page comes.
+    for short in [0, 1, 10, 40, 100] {
+        // With the page, the frames up to it and then those of the fade back but for its last.
+        let want = END - short - from + short.min(63);
+        for block in [1, 7, 64, 4_096] {
+            let mut play = Play::struck(disk.streamed(), 60, 127);
+            let mut at = 0;
+            while at < END + 200 {
+                let to = if at < END - short {
+                    END - short
+                } else {
+                    END + 200
+                };
+                if at == END - short && short > 0 {
+                    play.feed(2_000);
+                }
+                let frames = block.min(to - at);
+                play.render::<f64>(frames);
+                at += frames;
+            }
+            assert_eq!(
+                play.voice.missing(),
+                Samples::new(want),
+                "page {short} frames before the end, blocks of {block}"
+            );
+        }
+    }
 }
